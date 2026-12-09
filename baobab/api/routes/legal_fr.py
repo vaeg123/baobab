@@ -47,13 +47,19 @@ def _validate_resource(resource: str) -> str:
     return resource
 
 # ── Config PISTE ──────────────────────────────────────────────────────────────
-PISTE_TOKEN_URL    = os.environ.get("PISTE_TOKEN_URL", "https://sandbox-oauth.piste.gouv.fr/api/oauth/token")
-PISTE_CLIENT_ID    = os.environ.get("PISTE_CLIENT_ID", "")
-PISTE_CLIENT_SECRET= os.environ.get("PISTE_CLIENT_SECRET", "")
-PISTE_SCOPE        = os.environ.get("PISTE_SCOPE", "openid")
+def _env(name: str, default: str = "") -> str:
+    # Les valeurs collées dans Vercel portent parfois un espace ou un retour à
+    # la ligne en trop : PISTE répond alors « invalid_client ».
+    return (os.environ.get(name) or default).strip()
 
-JUDILIBRE_BASE = os.environ.get("JUDILIBRE_API_BASE_URL", "https://sandbox-api.piste.gouv.fr/cassation/judilibre/v1.0")
-LEGIFRANCE_BASE= os.environ.get("LEGIFRANCE_API_BASE_URL", "https://sandbox-api.piste.gouv.fr/dila/legifrance/lf-engine-app")
+
+PISTE_TOKEN_URL    = _env("PISTE_TOKEN_URL", "https://sandbox-oauth.piste.gouv.fr/api/oauth/token")
+PISTE_CLIENT_ID    = _env("PISTE_CLIENT_ID")
+PISTE_CLIENT_SECRET= _env("PISTE_CLIENT_SECRET")
+PISTE_SCOPE        = _env("PISTE_SCOPE", "openid")
+
+JUDILIBRE_BASE = _env("JUDILIBRE_API_BASE_URL", "https://sandbox-api.piste.gouv.fr/cassation/judilibre/v1.0").rstrip("/")
+LEGIFRANCE_BASE= _env("LEGIFRANCE_API_BASE_URL", "https://sandbox-api.piste.gouv.fr/dila/legifrance/lf-engine-app").rstrip("/")
 
 # ── Cache token en mémoire ────────────────────────────────────────────────────
 _token_cache: dict[str, Any] = {"access_token": None, "expires_at": 0}
