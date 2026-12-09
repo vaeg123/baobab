@@ -42,3 +42,9 @@ def test_xof_stripe_amount_is_zero_decimal():
 def test_xaf_is_zero_decimal_and_usd_uses_cents():
     assert price_for_plan("basic", "CM")["amount_minor"] == 5000
     assert price_for_plan("basic", "US")["amount_minor"] == 4500
+
+
+def test_legacy_unlimited_plan_is_priced_as_premium():
+    # Espaces anciens enregistrés avec plan="unlimited" (accès offert).
+    assert price_for_plan("unlimited", "FR")["amount"] == price_for_plan("premium", "FR")["amount"]
+    assert price_for_plan("unlimited", "CI")["currency"] == "XOF"

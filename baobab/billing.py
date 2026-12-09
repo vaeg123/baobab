@@ -48,7 +48,13 @@ def currency_for_country(country_code: str | None) -> str:
 
 def price_for_plan(plan: str, country_code: str | None) -> dict:
     currency = currency_for_country(country_code)
-    amount = PLAN_PRICES[currency][str(plan)]
+    plan_key = str(plan)
+    # D'anciens espaces ont été enregistrés avec le plan « unlimited » (accès
+    # offert) : il correspond au plan premium et ne doit pas faire échouer la
+    # liste des espaces de la console superadmin.
+    if plan_key == "unlimited":
+        plan_key = "premium"
+    amount = PLAN_PRICES[currency].get(plan_key, PLAN_PRICES[currency]["premium"])
     # Stripe attend les centimes pour l'EUR, mais l'unité entière pour le XOF.
     amount_minor = amount * 100 if currency in {"EUR", "USD"} else amount
     return {
