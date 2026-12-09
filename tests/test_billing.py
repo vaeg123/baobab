@@ -48,3 +48,12 @@ def test_legacy_unlimited_plan_is_priced_as_premium():
     # Espaces anciens enregistrés avec plan="unlimited" (accès offert).
     assert price_for_plan("unlimited", "FR")["amount"] == price_for_plan("premium", "FR")["amount"]
     assert price_for_plan("unlimited", "CI")["currency"] == "XOF"
+
+
+def test_cfa_prices_are_displayed_in_fcfa_for_both_zones():
+    from baobab.billing import format_price, price_for_plan
+
+    assert price_for_plan("premium", "CM")["currency"] == "XAF"
+    assert price_for_plan("premium", "SN")["currency"] == "XOF"
+    assert format_price(10_000, "XAF") == "10 000 FCFA"
+    assert format_price(5_000, "XOF") == "5 000 FCFA"

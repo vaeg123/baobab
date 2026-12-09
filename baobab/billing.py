@@ -70,4 +70,7 @@ def format_price(amount: int, currency: str) -> str:
         return f"{amount} €"
     if currency == "USD":
         return f"{amount} $US"
+    if currency in {"XOF", "XAF"}:
+        # Franc CFA : « FCFA » pour le lecteur, la zone étant précisée à part si besoin.
+        return f"{amount:,} FCFA".replace(",", " ")
     return f"{amount:,} {currency}".replace(",", " ")

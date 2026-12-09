@@ -2985,7 +2985,7 @@
       <div class="plan-card current">
         <div class="plan-badge green">Actuel</div>
         <div class="plan-name">Gratuit</div>
-        <div class="plan-price" id="plans-price-free">0 <span>XOF / mois</span></div>
+        <div class="plan-price" id="plans-price-free">0 <span>FCFA / mois</span></div>
         <ul class="plan-features">
           <li>1 demande interne</li>
           <li>5 analyses / jour</li>
@@ -2997,7 +2997,7 @@
       <!-- Basic -->
       <div class="plan-card" id="plan-card-basic" onclick="selectPlan('basic')">
         <div class="plan-name">Professionnel</div>
-        <div class="plan-price" id="plans-price-basic">5 000 <span>XOF / mois</span></div>
+        <div class="plan-price" id="plans-price-basic">5 000 <span>FCFA / mois</span></div>
         <ul class="plan-features">
           <li>Demandes internes illimitées</li>
           <li>30 analyses / jour</li>
@@ -3012,7 +3012,7 @@
       <div class="plan-card" id="plan-card-premium" onclick="selectPlan('premium')">
         <div class="plan-badge">Recommandé</div>
         <div class="plan-name">Cabinet & Équipe</div>
-        <div class="plan-price" id="plans-price-premium">10 000 <span>XOF / mois</span></div>
+        <div class="plan-price" id="plans-price-premium">10 000 <span>FCFA / mois</span></div>
         <ul class="plan-features">
           <li>Tout le niveau Professionnel</li>
           <li>Analyses illimitées</li>
@@ -3357,12 +3357,12 @@
                       </button>
                       <button type="button" class="sa-plan-pill" data-plan="basic" onclick="_saSelectPlan('basic')"
                         style="padding:8px 10px;border-radius:8px;border:1.5px solid rgba(160,80,16,0.2);background:rgba(191,78,30,0.05);color:var(--orange);font-size:12px;font-weight:600;cursor:pointer;transition:all .15s;text-align:center">
-                        Professionnel<br><span id="sa-price-basic" style="font-size:10px;font-weight:400;opacity:.8">5 000 XOF/mois</span>
+                        Professionnel<br><span id="sa-price-basic" style="font-size:10px;font-weight:400;opacity:.8">5 000 FCFA/mois</span>
                       </button>
                       <button type="button" class="sa-plan-pill" data-plan="premium" onclick="_saSelectPlan('premium')"
                         style="padding:8px 10px;border-radius:8px;border:1.5px solid rgba(191,78,30,0.25);background:rgba(191,78,30,0.07);color:var(--clay);font-size:12px;font-weight:600;cursor:pointer;transition:all .15s;text-align:center;position:relative">
                         <span style="position:absolute;top:-8px;left:50%;transform:translateX(-50%);background:var(--clay);color:#fff;font-size:9px;font-weight:700;padding:1px 7px;border-radius:10px;white-space:nowrap">★ Recommandé</span>
-                        Cabinet & Équipe<br><span id="sa-price-premium" style="font-size:10px;font-weight:400;opacity:.8">10 000 XOF/mois</span>
+                        Cabinet & Équipe<br><span id="sa-price-premium" style="font-size:10px;font-weight:400;opacity:.8">10 000 FCFA/mois</span>
                       </button>
                       <button type="button" class="sa-plan-pill" data-plan="unlimited" onclick="_saSelectPlan('unlimited')"
                         style="padding:8px 10px;border-radius:8px;border:1.5px solid rgba(46,94,58,0.3);background:rgba(46,94,58,0.07);color:var(--green);font-size:12px;font-weight:600;cursor:pointer;transition:all .15s;text-align:center">
@@ -3799,17 +3799,17 @@
         <div class="plan-grid">
           <div class="plan-card" id="account-plan-free">
             <div class="plan-name">Gratuit</div>
-            <div class="plan-price" id="account-price-free">0 <span style="font-size:14px;font-weight:400;color:var(--sub)">XOF/mois</span></div>
+            <div class="plan-price" id="account-price-free">0 <span style="font-size:14px;font-weight:400;color:var(--sub)">FCFA/mois</span></div>
             <div class="plan-detail">Espace personnel · 1 demande interne incluse</div>
           </div>
           <div class="plan-card featured" id="account-plan-basic">
             <div class="plan-name">Professionnel ★</div>
-            <div class="plan-price" id="account-price-basic">5 000 <span style="font-size:14px;font-weight:400;color:var(--sub)">XOF/mois</span></div>
+            <div class="plan-price" id="account-price-basic">5 000 <span style="font-size:14px;font-weight:400;color:var(--sub)">FCFA/mois</span></div>
             <div class="plan-detail">Demandes illimitées · Dashboards juridiques · Alertes</div>
           </div>
           <div class="plan-card" id="account-plan-premium">
             <div class="plan-name">Cabinet & Équipe</div>
-            <div class="plan-price" id="account-price-premium">10 000 <span style="font-size:14px;font-weight:400;color:var(--sub)">XOF/mois</span></div>
+            <div class="plan-price" id="account-price-premium">10 000 <span style="font-size:14px;font-weight:400;color:var(--sub)">FCFA/mois</span></div>
             <div class="plan-detail">Accès complet + tous les verticaux + support prioritaire</div>
           </div>
         </div>
@@ -5524,16 +5524,16 @@ function updateQuotaBar(used, limit) {
   }
 }
 
+// Chaque phrase est vérifiée dans le corpus BAOBAB et cite sa source.
+// N'ajouter ici aucune affirmation sans article ou décision identifiable.
 const _legalTips = [
-  "L'Art. 270 CIMA impose des intérêts au double du taux légal dès le premier jour de retard sur l'offre d'indemnisation.",
-  "La CRCA a prononcé 633 décisions de sanction en Côte d'Ivoire — le retrait d'agrément est la sanction maximale.",
-  "En OHADA, une SARL doit tenir une AGO annuelle dans les 6 mois suivant la clôture de l'exercice — sous peine de dissolution judiciaire.",
-  "Une déclaration de soupçon non transmise à la CENTIF dans les délais constitue un délit pénal dans plusieurs États UEMOA.",
-  "Le délai moyen de traitement d'un sinistre en Afrique est de 40 jours. BAOBAB le ramène à 18 jours par orchestration des obligations.",
-  "L'OHADA couvre 17 pays africains et unifie le droit des affaires pour plus de 350 millions de personnes.",
-  "Une compagnie d'assurance qui ne désigne pas d'expert dans les 15 jours après un sinistre incendie s'expose à une mise en demeure.",
-  "Le RCCM (Registre du Commerce) doit être tenu à jour sous 30 jours après tout changement dans la structure sociétaire.",
-  "Les ratios prudentiels BCEAO (solvabilité, liquidité) sont vérifiés mensuellement — tout écart déclenche une procédure de contrôle.",
+  "Dans une SARL OHADA, l'assemblée générale ordinaire annuelle se réunit dans les six mois de la clôture de l'exercice ; à défaut, le ministère public ou tout associé peut faire enjoindre aux gérants, le cas échéant sous astreinte, de la convoquer (AUSCGIE, art. 348).",
+  "Les gérants de SARL peuvent demander à la juridiction compétente, sur requête, une prorogation du délai de six mois pour réunir l'assemblée annuelle (AUSCGIE, art. 348).",
+  "Toute modification de la situation d'un assujetti au RCCM doit faire l'objet d'une demande de rectification ou de mention complémentaire dans les trente jours (AUDCG, art. 52).",
+  "Dans une société coopérative OHADA, l'assemblée générale ordinaire qui statue sur les états financiers doit se tenir dans les six mois de la clôture de l'exercice (AUSCOOP, art. 110).",
+  "Le greffier du RCCM doit répondre à une demande d'information immédiatement, ou au plus tard dans un délai de deux jours ouvrés (AUS, art. 66).",
+  "La CRCA peut aller jusqu'au retrait de la totalité des agréments d'une compagnie d'assurance : BAOBAB référence ces décisions avec leur date et leur source.",
+  "L'OHADA réunit 17 États membres autour des mêmes Actes uniformes de droit des affaires.",
 ];
 let _tipIndex = 0;
 function nextTip() {
@@ -5619,12 +5619,27 @@ function localizedPlanPrice(plan, country) {
   return { amount: localizedPlanPrices[currency][plan], currency };
 }
 
+// Le franc CFA s'affiche « FCFA » ; la zone (UEMOA / CEMAC) est précisée à part.
+function currencySymbol(currency) {
+  return { XOF: 'FCFA', XAF: 'FCFA', EUR: '€', USD: '$US' }[currency] || currency;
+}
+
+function currencyLongName(currency) {
+  return {
+    XOF: 'franc CFA de l’UEMOA (XOF)',
+    XAF: 'franc CFA de la CEMAC (XAF)',
+    EUR: 'euro (EUR)',
+    USD: 'dollar américain (USD)',
+  }[currency] || currency;
+}
+
+function countryName(code) {
+  const option = document.querySelector(`#reg_territory option[value="${(code || '').toUpperCase()}"]`);
+  return option ? option.textContent.trim() : (code || '').toUpperCase();
+}
+
 function formatBillingPrice(amount, currency) {
-  return currency === 'EUR'
-    ? `${amount.toLocaleString('fr-FR')} €`
-    : currency === 'USD'
-    ? `${amount.toLocaleString('fr-FR')} $US`
-    : `${amount.toLocaleString('fr-FR')} ${currency}`;
+  return `${amount.toLocaleString('fr-FR')} ${currencySymbol(currency)}`;
 }
 
 function updatePlansPricing(workspace) {
@@ -5632,7 +5647,7 @@ function updatePlansPricing(workspace) {
   ['free', 'basic', 'premium'].forEach(plan => {
     const price = localizedPlanPrice(plan, country);
     const el = document.getElementById(`plans-price-${plan}`);
-    if (el) el.innerHTML = `${price.amount.toLocaleString('fr-FR')} <span>${price.currency} / mois</span>`;
+    if (el) el.innerHTML = `${price.amount.toLocaleString('fr-FR')} <span>${currencySymbol(price.currency)} / mois</span>`;
   });
 }
 
@@ -5802,7 +5817,7 @@ function renderClientWorkspace(workspace) {
   ['basic', 'premium'].forEach(plan => {
     const price = localizedPlanPrice(plan, workspace.territory);
     const el = document.getElementById(`account-price-${plan}`);
-    if (el) el.innerHTML = `${price.amount.toLocaleString('fr-FR')} <span style="font-size:14px;font-weight:400;color:var(--sub)">${price.currency}/mois</span>`;
+    if (el) el.innerHTML = `${price.amount.toLocaleString('fr-FR')} <span style="font-size:14px;font-weight:400;color:var(--sub)">${currencySymbol(price.currency)}/mois</span>`;
     const checkoutOption = document.querySelector(`#checkout_plan option[value="${plan}"]`);
     const planName = plan === 'basic' ? 'Professionnel' : 'Cabinet & Équipe';
     if (checkoutOption) checkoutOption.textContent = `${planName} — ${formatBillingPrice(price.amount, price.currency)} / mois`;
@@ -6727,7 +6742,7 @@ function renderSubscriptionTab() {
   ['free', 'basic', 'premium'].forEach(plan => {
     const price = localizedPlanPrice(plan, ws.territory);
     const priceEl = document.getElementById(`account-price-${plan}`);
-    if (priceEl) priceEl.innerHTML = `${price.amount.toLocaleString('fr-FR')} <span style="font-size:14px;font-weight:400;color:var(--sub)">${price.currency}/mois</span>`;
+    if (priceEl) priceEl.innerHTML = `${price.amount.toLocaleString('fr-FR')} <span style="font-size:14px;font-weight:400;color:var(--sub)">${currencySymbol(price.currency)}/mois</span>`;
     const card = document.getElementById(`account-plan-${plan}`);
     if (!card) return;
     const isCurrent = ws.plan === plan;
@@ -6740,9 +6755,11 @@ function renderSubscriptionTab() {
   });
 
   const sub = document.getElementById('espace-sub');
+  const currency = localizedPlanPrice('premium', ws.territory).currency;
+  const pricing = `Tarifs pour ${countryName(ws.territory)}, en ${currencyLongName(currency)}.`;
   if (sub) sub.textContent = unlimited
-    ? 'Votre accès illimité est offert par BAOBAB : aucun paiement n’est nécessaire.'
-    : 'Gérez votre espace BAOBAB et votre abonnement.';
+    ? `Votre accès illimité est offert par BAOBAB : aucun paiement n’est nécessaire. ${pricing}`
+    : `Gérez votre espace BAOBAB et votre abonnement. ${pricing}`;
 
   const mobileMoneyCard = document.getElementById('mobile-money-card');
   if (mobileMoneyCard) {
@@ -8929,13 +8946,9 @@ function renderFicheArticle(d) {
 function chargerArticle(ref) {
   const result = document.getElementById('legal-result');
   document.getElementById('legal_question').value = ref;
-  result.classList.remove('hidden');
-  result.innerHTML = `
-    <div style="font-size:11px;color:var(--sub);background:rgba(48,96,176,0.06);border:1px solid rgba(48,96,176,0.15);border-radius:8px;padding:10px 14px;margin-bottom:1rem">
-      ★ Fiche article — données d'illustration (${escHtml(ref)})
-    </div>
-    ${renderFicheArticle(DEMO_ARTICLE)}`;
+  // Analyse réelle de l'article demandé (plus de données d'illustration).
   result.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  analyserQuestion();
 }
 
 // ════════════════════════════════════════════════
@@ -9905,24 +9918,8 @@ function cmRenderCurrent() {
 })();
 
 // ════════════════════════════════════════════════
-// Détection automatique dans analyserQuestion : "art." ou "article" → fiche article
-const _origAnalyserQuestion = analyserQuestion;
-analyserQuestion = function() {
-  const texte = document.getElementById('legal_question').value.trim().toLowerCase();
-  if (/^art\.?\s+\d|^article\s+\d/.test(texte)) {
-    // Affiche directement la fiche article (démo)
-    const result = document.getElementById('legal-result');
-    result.classList.remove('hidden');
-    result.innerHTML = `
-      <div style="font-size:11px;color:var(--sub);background:rgba(48,96,176,0.06);border:1px solid rgba(48,96,176,0.15);border-radius:8px;padding:10px 14px;margin-bottom:1rem">
-        ★ Aperçu du format de réponse — fiche article d'illustration (Art. 4 AUDCG)
-      </div>
-      ${renderFicheArticle(DEMO_ARTICLE)}`;
-    result.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    return;
-  }
-  _origAnalyserQuestion();
-};
+// Une question commençant par « article » ou « art. » suit le parcours normal :
+// l'analyse s'appuie sur le texte réel de l'article (plus de fiche d'illustration).
 
 // ════════════════════════════════════════════════
 // MODAL LECTEUR DE SOURCE
