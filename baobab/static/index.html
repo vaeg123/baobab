@@ -9544,8 +9544,18 @@ async function frSearch(resetPage = true) {
     const endpoint = frState.source === 'judilibre'
       ? '/api/v1/legal-fr/judilibre/search'
       : '/api/v1/legal-fr/legifrance/search';
-    const r = await fetch(endpoint, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-    if (!r.ok) { box.innerHTML = `<div style="color:var(--red);font-size:13px">Erreur ${r.status} — vérifiez la configuration PISTE.</div>`; return; }
+    const r = await fetch(endpoint, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-User-Token': state.token || '' }, body: JSON.stringify(body) });
+    if (!r.ok) {
+      const message = r.status === 401
+        ? 'Votre session a expiré. Reconnectez-vous puis relancez la recherche.'
+        : r.status === 403
+          ? 'Ce service n’est pas inclus dans votre abonnement.'
+          : r.status === 429
+            ? 'Trop de recherches en peu de temps. Réessayez dans une minute.'
+            : `Le service Légifrance / Judilibre ne répond pas (erreur ${r.status}). Réessayez plus tard.`;
+      box.innerHTML = `<div style="color:var(--red);font-size:13px">${message}</div>`;
+      return;
+    }
     const data = await r.json();
     frRenderResults(data);
   } catch(e) {

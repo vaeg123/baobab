@@ -16,6 +16,7 @@ from fastapi import APIRouter, Header, HTTPException, Query, Request, Response
 from pydantic import BaseModel
 
 from baobab.rate_limit import client_ip, enforce_rate_limit
+from baobab.core.analysis_json import parse_analysis_json
 from baobab.core.temporal import TEMPORAL_PROMPT_CONTRACT, normalize_temporal_fiche
 from baobab.core.africa import OHADA_COUNTRY_CODES, africa_country_payload
 
@@ -65,6 +66,9 @@ def _json_field(value, fallback):
 
 
 # ─── Prompt builders ──────────────────────────────────────────────────────────
+
+ANALYSIS_MODEL = "claude-sonnet-5-5"
+
 
 def _build_prompt(question: str, query_type: str, context: str, n_docs: int) -> str:
     base = (
@@ -779,37 +783,30 @@ async def analyze_question(
     if ai_available:
         try:
             import anthropic
-            client = anthropic.Anthropic(api_key=api_key)
+            client = anthropic.AsyncAnthropic(api_key=api_key)
             prompt = _build_prompt(req.question, query_type, context, len(docs))
-            message = client.messages.create(
-                model="claude-sonnet-4-6",
-                max_tokens=6000,
+            # Appel asynchrone : ne bloque plus le serveur pendant la génération.
+            # Repli automatique côté API si le modèle décline la demande.
+            message = await client.beta.messages.create(
+                model=ANALYSIS_MODEL,
+                max_tokens=16000,
+                output_config={"effort": "medium"},
+                betas=["server-side-fallback-2026-07-01"],
+                fallbacks="default",
                 messages=[{"role": "user", "content": prompt}],
             )
-            analysis = message.content[0].text
+            if message.stop_reason == "refusal":
+                analysis = "Erreur IA : la demande n'a pas pu être traitée."
+            else:
+                analysis = "".join(
+                    block.text for block in message.content if block.type == "text"
+                )
         except Exception as exc:
-            analysis = f"Erreur IA : {exc}"
+            analysis = f"Erreur IA : {exc.__class__.__name__}"
 
-    import json as json_lib
     fiche = None
-    if analysis:
-        try:
-            fiche = json_lib.loads(analysis)
-        except Exception:
-            # Tentative de réparation si JSON tronqué (manque de tokens)
-            try:
-                txt = analysis.strip()
-                # Ferme les structures JSON ouvertes non fermées
-                opens = txt.count('{') - txt.count('}')
-                arr_opens = txt.count('[') - txt.count(']')
-                # Retire la dernière ligne incomplète (pas de virgule/quote fermante)
-                lines = txt.rsplit('\n', 1)
-                if len(lines) == 2 and not lines[1].strip().endswith(('}', ']', '"', ',')):
-                    txt = lines[0].rstrip().rstrip(',')
-                txt += ']' * max(0, arr_opens) + '}' * max(0, opens)
-                fiche = json_lib.loads(txt)
-            except Exception:
-                fiche = None
+    if analysis and not analysis.startswith("Erreur IA"):
+        fiche = parse_analysis_json(analysis)
 
     if fiche is not None:
         fiche = normalize_temporal_fiche(
