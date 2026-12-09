@@ -4848,14 +4848,7 @@
           <input id="fr-query" placeholder="Rechercher une notion, une décision, un article…"
             style="flex:1;min-width:220px;padding:10px 14px;background:var(--card);border:1px solid var(--border);border-radius:8px;color:var(--text);font-size:13px;outline:none;"
             onkeydown="if(event.key==='Enter')frSearch()" />
-          <select id="fr-type" style="padding:10px 12px;background:var(--card);border:1px solid var(--border);border-radius:8px;color:var(--sub);font-size:13px;">
-            <option value="">Tous types</option>
-            <option value="arret">Arrêt</option>
-            <option value="CODE">Code</option>
-            <option value="LOI">Loi</option>
-            <option value="ORDONNANCE">Ordonnance</option>
-            <option value="DECRET">Décret</option>
-          </select>
+          <select id="fr-type" style="padding:10px 12px;background:var(--card);border:1px solid var(--border);border-radius:8px;color:var(--sub);font-size:13px;"></select>
           <button onclick="frSearch()"
             style="padding:10px 20px;background:var(--gold);color:var(--bg);border:none;border-radius:8px;font-weight:600;font-size:13px;cursor:pointer;">
             Rechercher
@@ -4864,8 +4857,9 @@
 
         <!-- Résultats -->
         <div id="fr-results" style="display:flex;flex-direction:column;gap:10px;min-height:80px;">
-          <div style="color:var(--sub);font-size:13px;padding:20px 0;">Lance une recherche pour afficher les résultats.</div>
+          <div style="color:var(--sub);font-size:13px;padding:20px 0;">Recherchez une notion, un article (ex. « L1234-9 ») ou une décision. Les arrêts publiés au Bulletin apparaissent en premier.</div>
         </div>
+        <div id="fr-article" style="display:none;margin-top:6px;"></div>
 
         <!-- Pagination -->
         <div id="fr-pagination" style="display:none;display:flex;gap:10px;margin-top:18px;align-items:center;">
@@ -9609,12 +9603,60 @@ async function frLoadStatus() {
   } catch(e) {}
 }
 
+const FR_SCOPES = {
+  judilibre: [
+    ['', 'Toutes chambres'], ['soc', 'Chambre sociale'], ['comm', 'Chambre commerciale'],
+    ['civ1', '1re chambre civile'], ['civ2', '2e chambre civile'], ['civ3', '3e chambre civile'],
+    ['cr', 'Chambre criminelle'], ['mi', 'Chambre mixte'], ['pl', 'Assemblée plénière'],
+  ],
+  legifrance: [
+    ['code_travail', 'Code du travail'], ['code_commerce', 'Code de commerce'], ['codes', 'Tous les codes'],
+    ['lois', 'Lois et décrets'], ['jorf', 'Journal officiel'], ['conventions', 'Conventions collectives'],
+  ],
+};
+const FR_CODE_KEYS = { 'Code du travail': 'travail', 'Code de commerce': 'commerce', 'Code civil': 'civil',
+  'Code de procédure civile': 'procedure_civile', 'Code pénal': 'penal', 'Code de la consommation': 'consommation',
+  'Code monétaire et financier': 'monetaire_financier', 'Code de la sécurité sociale': 'securite_sociale' };
+
+function frFillScopes() {
+  const sel = document.getElementById('fr-type');
+  if (!sel) return;
+  sel.innerHTML = FR_SCOPES[frState.source].map(([v, l]) => `<option value="${v}">${l}</option>`).join('');
+}
+
 function frSetSource(src, btn) {
   frState.source = src;
   frState.page = 0;
   document.getElementById('fr-btn-judi').style.cssText = 'padding:8px 16px;font-size:13px;font-weight:500;color:var(--sub);border:none;background:transparent;cursor:pointer;';
   document.getElementById('fr-btn-legi').style.cssText = 'padding:8px 16px;font-size:13px;font-weight:500;color:var(--sub);border:none;background:transparent;cursor:pointer;';
   btn.style.cssText = 'padding:8px 16px;font-size:13px;font-weight:600;background:var(--gold);color:var(--bg);border:none;cursor:pointer;';
+  frFillScopes();
+}
+
+function frErrorMessage(status) {
+  return status === 401 ? 'Votre session a expiré. Reconnectez-vous puis relancez la recherche.'
+    : status === 403 ? 'Ce service n’est pas inclus dans votre abonnement.'
+    : status === 404 ? 'Introuvable sur Légifrance.'
+    : status === 429 ? 'Trop de recherches en peu de temps. Réessayez dans une minute.'
+    : `Le service Légifrance / Judilibre ne répond pas (erreur ${status}). Réessayez plus tard.`;
+}
+
+// « L1234-9 », « art. L. 1234-9 du code du travail » → fiche article directe.
+function frArticleFromQuery(query) {
+  const m = query.match(/^(?:art(?:icle)?\.?\s*)?([LRD])\.?\s*(\d{1,4}(?:-\d+){0,3})(?:\s+du\s+(code\s+.+))?$/i);
+  if (!m) return null;
+  const num = (m[1] + m[2]).toUpperCase();
+  let code = null;
+  if (m[3]) {
+    const t = m[3].trim().toLowerCase();
+    code = Object.entries(FR_CODE_KEYS).find(([title]) => title.toLowerCase() === t)?.[1] || null;
+  }
+  if (!code) {
+    const scope = document.getElementById('fr-type').value;
+    code = scope === 'code_commerce' ? 'commerce' : scope === 'code_travail' ? 'travail'
+      : (m[2].split('-')[0].length === 4 ? 'travail' : 'commerce');
+  }
+  return { code, num };
 }
 
 async function frSearch(resetPage = true) {
@@ -9622,31 +9664,25 @@ async function frSearch(resetPage = true) {
   if (!query) return;
   if (resetPage) frState.page = 0;
   frState.lastQuery = query;
-  const type = document.getElementById('fr-type').value;
   const box = document.getElementById('fr-results');
-  box.innerHTML = '<div style="color:var(--sub);font-size:13px;padding:16px 0">Recherche en cours…</div>';
+  document.getElementById('fr-article').style.display = 'none';
 
+  if (frState.source === 'legifrance' && resetPage) {
+    const ref = frArticleFromQuery(query);
+    if (ref) { box.innerHTML = ''; document.getElementById('fr-pagination').style.display = 'none'; return frOpenArticle(ref.code, ref.num); }
+  }
+
+  box.innerHTML = '<div style="color:var(--sub);font-size:13px;padding:16px 0">Recherche en cours…</div>';
   try {
-    const body = { query, page: frState.page, page_size: 10, type: type || null };
-    const endpoint = frState.source === 'judilibre'
-      ? '/api/v1/legal-fr/judilibre/search'
-      : '/api/v1/legal-fr/legifrance/search';
-    const r = await fetch(endpoint, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-User-Token': state.token || '' }, body: JSON.stringify(body) });
+    const body = { query, source: frState.source, scope: document.getElementById('fr-type').value || null, page: frState.page, page_size: 10 };
+    const r = await fetch('/api/v1/legal-fr/search', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-User-Token': state.token || '' }, body: JSON.stringify(body) });
     if (!r.ok) {
-      const message = r.status === 401
-        ? 'Votre session a expiré. Reconnectez-vous puis relancez la recherche.'
-        : r.status === 403
-          ? 'Ce service n’est pas inclus dans votre abonnement.'
-          : r.status === 429
-            ? 'Trop de recherches en peu de temps. Réessayez dans une minute.'
-            : `Le service Légifrance / Judilibre ne répond pas (erreur ${r.status}). Réessayez plus tard.`;
-      box.innerHTML = `<div style="color:var(--red);font-size:13px">${message}</div>`;
+      box.innerHTML = `<div style="color:var(--red);font-size:13px">${frErrorMessage(r.status)}</div>`;
       return;
     }
-    const data = await r.json();
-    frRenderResults(data);
+    frRenderResults(await r.json());
   } catch(e) {
-    box.innerHTML = `<div style="color:var(--red);font-size:13px">Erreur : ${e.message}</div>`;
+    box.innerHTML = `<div style="color:var(--red);font-size:13px">Erreur : ${escHtml(e.message)}</div>`;
   }
 }
 
@@ -9655,51 +9691,127 @@ function frPage(dir) {
   frSearch(false);
 }
 
-function frExtractItems(data) {
-  if (Array.isArray(data)) return data;
-  if (!data || typeof data !== 'object') return [];
-  return data.results || data.resultats || data.decisions || data.documents || data.items ||
-    (data.data && (data.data.results || data.data.resultats)) || [];
+function frStatusBadge(status) {
+  if (!status) return '';
+  const s = String(status).toLowerCase();
+  const ok = s.includes('vigueur');
+  return `<span style="font-size:11px;padding:2px 8px;border-radius:20px;border:1px solid ${ok ? 'var(--green)' : 'var(--border)'};color:${ok ? 'var(--green)' : 'var(--sub)'}">${escHtml(s.replace('_', ' '))}</span>`;
+}
+
+function frDecisionCard(d) {
+  const tags = [
+    d.solution ? `<span style="font-size:11px;color:var(--sub)">${escHtml(d.solution)}</span>` : '',
+    d.published ? '<span style="font-size:11px;color:var(--gold);font-weight:600">Publié au Bulletin</span>' : '',
+  ].filter(Boolean).join(' · ');
+  return `
+    <div style="background:var(--card);border:1px solid var(--border);border-radius:10px;padding:14px 16px;">
+      <div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;align-items:baseline">
+        <div style="font-size:14px;font-weight:600;color:var(--text)">⚖️ ${escHtml(d.ref || d.title || 'Décision')}</div>
+        ${d.url ? `<a href="${escHtml(d.url)}" target="_blank" rel="noopener" style="font-size:12px;color:var(--gold)">Lire la décision ↗</a>` : ''}
+      </div>
+      ${tags ? `<div style="margin-top:4px">${tags}</div>` : ''}
+      ${d.ecli ? `<div style="font-size:11px;color:var(--sub);margin-top:2px">${escHtml(d.ecli)}</div>` : ''}
+      ${d.text ? `<p style="margin-top:8px;font-size:13px;color:var(--sub);line-height:1.6">${escHtml(d.text.slice(0, 600))}${d.text.length > 600 ? '…' : ''}</p>` : ''}
+    </div>`;
 }
 
 function frRenderResults(data) {
   const box = document.getElementById('fr-results');
-  const items = frExtractItems(data);
-  const total = data.total || data.totalResultNumber || items.length;
+  const items = data.results || [];
+  const total = data.total || items.length;
+  const pg = document.getElementById('fr-pagination');
 
   if (!items.length) {
-    box.innerHTML = '<div style="color:var(--sub);font-size:13px;padding:16px 0">Aucun résultat.</div>';
-    document.getElementById('fr-pagination').style.display = 'none';
+    box.innerHTML = '<div style="color:var(--sub);font-size:13px;padding:16px 0">Aucun résultat. Essayez d’autres mots ou un autre périmètre.</div>';
+    pg.style.display = 'none';
     return;
   }
 
   box.innerHTML = items.map(item => {
-    const id    = item.id || item._id || item.textId || item.cid || '—';
-    const titre = item.title || item.titre || item.titreOfficiel || item.titreLong || item.nature || `Résultat`;
-    const date  = item.date || item.dateDecision || item.dateTexte || item.dateSignature || '';
-    const extrait = (item.summary || item.sommaire || item.abstract || item.texte || '').slice(0, 500);
-    const src   = frState.source === 'judilibre' ? '⚖️ Judilibre' : '📜 Légifrance';
+    if (item.kind === 'decision') return frDecisionCard(item);
+    const canOpen = item.kind === 'article' && item.code && item.num;
     return `
-    <div style="background:var(--card);border:1px solid var(--border);border-radius:10px;padding:16px 18px;">
-      <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;flex-wrap:wrap;">
-        <div>
-          <span style="font-size:11px;color:var(--gold);font-weight:600;text-transform:uppercase">${src}</span>
-          <div style="font-size:15px;font-weight:600;color:var(--text);margin-top:4px">${titre}</div>
-          ${date ? `<div style="font-size:12px;color:var(--sub);margin-top:2px">${date}</div>` : ''}
+    <div style="background:var(--card);border:1px solid var(--border);border-radius:10px;padding:14px 16px;">
+      <div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;align-items:baseline">
+        <div style="font-size:14px;font-weight:600;color:var(--text)">📜 ${escHtml(item.title || 'Texte')}</div>
+        <div style="display:flex;gap:10px;align-items:center">
+          ${frStatusBadge(item.status)}
+          ${canOpen ? `<button onclick="frOpenArticle('${item.code}','${escHtml(item.num)}')" style="font-size:12px;padding:4px 10px;background:var(--gold);color:var(--bg);border:none;border-radius:6px;cursor:pointer">Fiche de l’article</button>` : ''}
+          ${item.url ? `<a href="${escHtml(item.url)}" target="_blank" rel="noopener" style="font-size:12px;color:var(--gold)">Légifrance ↗</a>` : ''}
         </div>
-        <span style="font-size:11px;color:var(--sub);background:var(--surface);border:1px solid var(--border);padding:3px 10px;border-radius:20px;white-space:nowrap">${id}</span>
       </div>
-      ${extrait ? `<p style="margin-top:10px;font-size:13px;color:var(--sub);line-height:1.6">${extrait}</p>` : ''}
+      ${item.subtitle ? `<div style="font-size:12px;color:var(--sub);margin-top:2px">${escHtml(item.subtitle)}</div>` : ''}
+      ${item.date ? `<div style="font-size:12px;color:var(--sub);margin-top:2px">${escHtml(String(item.date).slice(0, 10))}</div>` : ''}
+      ${item.text ? `<p style="margin-top:8px;font-size:13px;color:var(--sub);line-height:1.6">${escHtml(item.text.slice(0, 600))}${item.text.length > 600 ? '…' : ''}</p>` : ''}
     </div>`;
   }).join('');
 
-  // Pagination
-  const pg = document.getElementById('fr-pagination');
   const lbl = document.getElementById('fr-page-label');
   pg.style.display = 'flex';
   lbl.textContent = `Page ${frState.page + 1} — ${pluralFr(total, 'résultat')}`;
   document.getElementById('fr-prev').disabled = frState.page === 0;
   document.getElementById('fr-next').disabled = items.length < 10;
+}
+
+function frDate(iso) {
+  if (!iso) return '';
+  const [y, m, d] = iso.split('-');
+  return `${d}/${m}/${y}`;
+}
+
+async function frOpenArticle(code, num) {
+  const box = document.getElementById('fr-article');
+  box.style.display = 'block';
+  box.innerHTML = '<div style="color:var(--sub);font-size:13px;padding:16px 0">Chargement de l’article depuis Légifrance…</div>';
+  box.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  try {
+    const r = await fetch(`/api/v1/legal-fr/article?code=${encodeURIComponent(code)}&num=${encodeURIComponent(num)}`, { headers: { 'X-User-Token': state.token || '' } });
+    if (!r.ok) { box.innerHTML = `<div style="color:var(--red);font-size:13px">${frErrorMessage(r.status)}</div>`; return; }
+    const a = await r.json();
+    const versions = (a.versions || []).map(v => `
+      <li style="margin:4px 0">
+        <a href="#" onclick="frShowVersion('${escHtml(v.id)}', this);return false" style="color:var(--text)">Version ${escHtml(v.version || '')}</a>
+        — du ${frDate(v.valid_from) || '?'}${v.valid_until ? ` au ${frDate(v.valid_until)}` : ' à aujourd’hui'} ${frStatusBadge(v.status)}
+        <div class="fr-version-text" style="display:none;margin:6px 0 10px;font-size:13px;color:var(--sub);line-height:1.6;white-space:pre-wrap"></div>
+      </li>`).join('');
+    const modifs = (a.modifications || []).map(m => `
+      <li style="margin:4px 0">${m.url ? `<a href="${escHtml(m.url)}" target="_blank" rel="noopener" style="color:var(--gold)">${escHtml(m.title)}</a>` : escHtml(m.title)}
+      ${m.type ? `<span style="color:var(--sub)">(${escHtml(m.type)})</span>` : ''}</li>`).join('');
+    const decisions = (a.decisions || []).map(frDecisionCard).join('');
+    box.innerHTML = `
+      <div style="background:var(--card);border:1px solid var(--gold);border-radius:12px;padding:18px 20px;">
+        <div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;align-items:baseline">
+          <div style="font-size:17px;font-weight:700;color:var(--text)">${escHtml(a.ref)}</div>
+          <div style="display:flex;gap:10px;align-items:center">${frStatusBadge(a.status)}
+            <a href="${escHtml(a.url)}" target="_blank" rel="noopener" style="font-size:12px;color:var(--gold)">Légifrance ↗</a>
+            <button onclick="document.getElementById('fr-article').style.display='none'" style="font-size:12px;background:none;border:1px solid var(--border);color:var(--sub);border-radius:6px;padding:3px 8px;cursor:pointer">Fermer</button></div>
+        </div>
+        ${a.section ? `<div style="font-size:12px;color:var(--sub);margin-top:4px">${escHtml(a.section)}</div>` : ''}
+        <div style="font-size:12px;color:var(--sub);margin-top:4px">${a.valid_from ? `En vigueur depuis le ${frDate(a.valid_from)}` : ''}${a.valid_until ? ` — jusqu’au ${frDate(a.valid_until)}` : ''}</div>
+        <p style="margin-top:12px;font-size:14px;color:var(--text);line-height:1.7;white-space:pre-wrap">${escHtml(a.text)}</p>
+        ${versions ? `<div style="margin-top:16px;font-size:13px;font-weight:600;color:var(--text)">Versions (${(a.versions || []).length})</div><ul style="margin:6px 0 0 18px;font-size:13px;color:var(--sub)">${versions}</ul>` : ''}
+        ${modifs ? `<div style="margin-top:14px;font-size:13px;font-weight:600;color:var(--text)">Textes modificateurs</div><ul style="margin:6px 0 0 18px;font-size:13px">${modifs}</ul>` : ''}
+        <div style="margin-top:16px;font-size:13px;font-weight:600;color:var(--text)">Jurisprudence de la Cour de cassation citant l’article${a.decisions_total ? ` (${a.decisions_total})` : ''}</div>
+        <div style="display:flex;flex-direction:column;gap:8px;margin-top:8px">${decisions || '<div style="font-size:13px;color:var(--sub)">Aucune décision trouvée citant cet article dans ces termes.</div>'}</div>
+      </div>`;
+  } catch(e) {
+    box.innerHTML = `<div style="color:var(--red);font-size:13px">Erreur : ${escHtml(e.message)}</div>`;
+  }
+}
+
+async function frShowVersion(id, link) {
+  const target = link.parentElement.querySelector('.fr-version-text');
+  if (target.style.display === 'block') { target.style.display = 'none'; return; }
+  target.style.display = 'block';
+  if (target.dataset.loaded) return;
+  target.textContent = 'Chargement…';
+  try {
+    const r = await fetch(`/api/v1/legal-fr/article-version?id=${encodeURIComponent(id)}`, { headers: { 'X-User-Token': state.token || '' } });
+    if (!r.ok) { target.textContent = frErrorMessage(r.status); return; }
+    const v = await r.json();
+    target.textContent = v.text || 'Texte indisponible.';
+    target.dataset.loaded = '1';
+  } catch(e) { target.textContent = 'Erreur : ' + e.message; }
 }
 
 let cmTimeline = [];
@@ -9932,7 +10044,7 @@ function cmRenderCurrent() {
   const _prev = window.switchTab;
   window.switchTab = function(name) {
     _prev(name);
-    if (name === 'droit-fr') frLoadStatus();
+    if (name === 'droit-fr') { frLoadStatus(); if (!document.getElementById('fr-type').options.length) frFillScopes(); }
     if (name === 'droit-cm') cmLoadSpace();
   };
 })();

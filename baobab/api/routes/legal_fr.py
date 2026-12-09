@@ -26,9 +26,16 @@ from baobab.api.routes.accounts import require_workspace_service
 from baobab.core.analysis_json import parse_analysis_json
 from baobab.core.french_law import (
     FRENCH_CODES,
+    JUDILIBRE_CHAMBERS,
+    LEGIFRANCE_SCOPES,
+    article_modifications,
     article_source,
+    article_versions,
+    citing_query,
     decision_source,
     extract_article_refs,
+    legifrance_results,
+    legifrance_search_body,
     normalize_suggested_refs,
 )
 
@@ -338,3 +345,117 @@ async def gather_french_sources(question: str, *, api_key: str | None, model: st
     articles = [r for r in results[:-1] if isinstance(r, dict)]
     decisions = results[-1] if isinstance(results[-1], list) else []
     return articles + decisions
+
+
+# ─── Rubrique « Droit français » : recherche unifiée et fiche article ─────────
+
+class UnifiedSearchRequest(BaseModel):
+    query: str
+    source: str = "judilibre"          # judilibre | legifrance
+    scope: str | None = None           # périmètre Légifrance ou chambre Judilibre
+    page: int = 0
+    page_size: int = 10
+
+
+@router.post("/legal-fr/search")
+async def unified_search(req: UnifiedSearchRequest, x_user_token: str | None = Header(default=None)):
+    """Recherche Judilibre ou Légifrance, résultats mis en forme pour l'affichage."""
+    await require_workspace_service(x_user_token, "legal_fr")
+    query = req.query.strip()
+    if len(query) < 2:
+        raise HTTPException(422, "Saisissez au moins 2 caractères.")
+    page_size = max(1, min(req.page_size, 20))
+    page = max(0, req.page)
+
+    if req.source == "judilibre":
+        payload = await _piste_get(JUDILIBRE_BASE, "/search", {
+            "query": query,
+            "page": page,
+            "page_size": page_size,
+            "sort": "scorepub",
+            "order": "desc",
+            "chamber": req.scope if req.scope in JUDILIBRE_CHAMBERS else None,
+        })
+        results = [d for d in (decision_source(item) for item in payload.get("results") or []) if d]
+        for result in results:
+            result.update(kind="decision", title=result["ref"])
+        return {"source": "judilibre", "total": payload.get("total") or len(results),
+                "page": page, "results": results}
+
+    scope = req.scope if req.scope in LEGIFRANCE_SCOPES else "codes"
+    as_of_ms = int(time.time() // 86400 * 86400 * 1000)
+    payload: dict = {}
+    # Tous les mots d'abord (précis) ; à défaut, l'un des mots.
+    for criterion in ("TOUS_LES_MOTS_DANS_UN_CHAMP", "UN_DES_MOTS"):
+        payload = await _piste_post(
+            LEGIFRANCE_BASE, "/search",
+            legifrance_search_body(query, scope, page, page_size, criterion, as_of_ms),
+        )
+        if payload.get("results"):
+            break
+    results = legifrance_results(payload)
+    return {"source": "legifrance", "scope": scope,
+            "total": payload.get("totalResultNumber") or len(results), "page": page, "results": results}
+
+
+@router.get("/legal-fr/article")
+async def french_article(
+    code: str = Query(...),
+    num: str = Query(...),
+    x_user_token: str | None = Header(default=None),
+):
+    """Fiche d'un article de code : texte en vigueur, versions, textes modificateurs,
+    décisions de la Cour de cassation qui le citent."""
+    await require_workspace_service(x_user_token, "legal_fr")
+    if code not in FRENCH_CODES:
+        raise HTTPException(422, "Code inconnu.")
+    num = re.sub(r"[\s.]", "", num).upper()
+    if not re.fullmatch(r"[LRD]?\d{1,4}(?:-\d+){0,3}", num):
+        raise HTTPException(422, "Numéro d'article invalide.")
+
+    payload = await _piste_post(
+        LEGIFRANCE_BASE, "/consult/getArticleWithIdAndNum", {"id": FRENCH_CODES[code]["id"], "num": num}
+    )
+    source = article_source(code, payload)
+    if not source:
+        raise HTTPException(404, "Article introuvable sur Légifrance.")
+    article = payload.get("article") or {}
+
+    decisions: list[dict] = []
+    try:
+        citing = await _piste_get(JUDILIBRE_BASE, "/search", {
+            "query": citing_query(code, num), "operator": "exact",
+            "sort": "scorepub", "order": "desc", "page_size": 8,
+        })
+        decisions = [d for d in (decision_source(i) for i in citing.get("results") or []) if d]
+        citing_total = citing.get("total") or len(decisions)
+    except HTTPException:
+        citing_total = None
+
+    return {
+        **source,
+        "section": article.get("fullSectionsTitre") or article.get("sectionParentTitre"),
+        "versions": article_versions(article),
+        "modifications": article_modifications(article),
+        "decisions": decisions,
+        "decisions_total": citing_total,
+    }
+
+
+@router.get("/legal-fr/article-version")
+async def french_article_version(id: str = Query(...), x_user_token: str | None = Header(default=None)):
+    """Texte d'une version précise d'un article (identifiant LEGIARTI)."""
+    await require_workspace_service(x_user_token, "legal_fr")
+    if not re.fullmatch(r"LEGIARTI\d{12}", id):
+        raise HTTPException(422, "Identifiant de version invalide.")
+    payload = await _piste_post(LEGIFRANCE_BASE, "/consult/getArticle", {"id": id})
+    article = payload.get("article") or {}
+    from baobab.core.french_law import _clean, _iso_from_ms
+    return {
+        "id": id,
+        "num": article.get("num"),
+        "status": article.get("etat"),
+        "valid_from": _iso_from_ms(article.get("dateDebut")),
+        "valid_until": _iso_from_ms(article.get("dateFin")),
+        "text": _clean(article.get("texte") or article.get("texteHtml")),
+    }

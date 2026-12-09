@@ -199,3 +199,151 @@ FRENCH_PROMPT_RULES = (
     "N'invente aucun article ni aucune décision ; si un point n'est couvert par aucune source "
     "fournie, dis-le explicitement.\n"
 )
+
+
+# ─── Rubrique « Droit français » : recherche et fiche article ──────────────────
+
+_LEGIFRANCE_PATHS = {
+    "LEGIARTI": "codes/article_lc",
+    "JORFTEXT": "jorf/id",
+    "JORFARTI": "jorf/article_jo",
+    "LEGITEXT": "loda/id",
+    "JURITEXT": "juri/id",
+    "CETATEXT": "ceta/id",
+    "CONSTEXT": "cons/id",
+    "KALITEXT": "conv_coll/id",
+}
+
+# Périmètres de recherche Légifrance proposés dans la rubrique.
+LEGIFRANCE_SCOPES = {
+    "code_travail": {"fond": "CODE_DATE", "code": "Code du travail"},
+    "code_commerce": {"fond": "CODE_DATE", "code": "Code de commerce"},
+    "codes": {"fond": "CODE_DATE", "code": None},
+    "lois": {"fond": "LODA_DATE", "code": None},
+    "jorf": {"fond": "JORF", "code": None},
+    "conventions": {"fond": "KALI", "code": None},
+}
+
+JUDILIBRE_CHAMBERS = {"soc", "comm", "civ1", "civ2", "civ3", "cr", "mi", "pl"}
+
+
+def legifrance_url(identifier: str | None) -> str | None:
+    if not identifier:
+        return None
+    path = _LEGIFRANCE_PATHS.get(identifier[:8])
+    return f"https://www.legifrance.gouv.fr/{path}/{identifier}" if path else None
+
+
+def legifrance_search_body(query: str, scope: str, page: int, page_size: int,
+                           criterion: str, as_of_ms: int) -> dict:
+    """Corps de la requête « /search » de l'API Légifrance pour un périmètre."""
+    config = LEGIFRANCE_SCOPES[scope]
+    filters: list[dict] = []
+    if config["code"]:
+        filters.append({"facette": "NOM_CODE", "valeurs": [config["code"]]})
+    if config["fond"] in {"CODE_DATE", "LODA_DATE"}:
+        filters.append({"facette": "DATE_VERSION", "singleDate": as_of_ms})
+    return {
+        "fond": config["fond"],
+        "recherche": {
+            "champs": [{
+                "typeChamp": "ALL",
+                "criteres": [{"typeRecherche": criterion, "valeur": query, "operateur": "ET"}],
+                "operateur": "ET",
+            }],
+            "filtres": filters,
+            "pageNumber": page + 1,
+            "pageSize": page_size,
+            "operateur": "ET",
+            "sort": "PERTINENCE",
+            "typePagination": "ARTICLE" if config["fond"] == "CODE_DATE" else "DEFAUT",
+        },
+    }
+
+
+def code_key_from_title(title: str | None) -> str | None:
+    for key, code in FRENCH_CODES.items():
+        if (title or "").strip().lower() == code["titre"].lower():
+            return key
+    return None
+
+
+def legifrance_results(payload: dict) -> list[dict]:
+    """Résultats de recherche Légifrance mis en forme (articles ou textes)."""
+    results: list[dict] = []
+    for item in (payload or {}).get("results") or []:
+        titles = item.get("titles") or []
+        main = titles[0] if titles else {}
+        title = _clean(main.get("title") or item.get("title"))
+        text_id = main.get("id") or main.get("cid") or item.get("id")
+        extracts = [
+            (section, extract)
+            for section in item.get("sections") or []
+            for extract in section.get("extracts") or []
+        ]
+        if extracts:
+            for section, extract in extracts:
+                num = extract.get("num")
+                article_id = extract.get("id")
+                code_key = code_key_from_title(title)
+                results.append({
+                    "kind": "article",
+                    "title": f"{title}, art. {num}" if num else title,
+                    "subtitle": _clean(section.get("title")),
+                    "text": _clean(" … ".join(extract.get("values") or [])),
+                    "status": extract.get("legalStatus"),
+                    "url": legifrance_url(article_id) or legifrance_url(text_id),
+                    "code": code_key,
+                    "num": num,
+                    "id": article_id,
+                })
+        else:
+            snippet = item.get("text") or " … ".join(
+                value for extract in item.get("extracts") or [] for value in extract.get("values") or []
+            )
+            results.append({
+                "kind": "texte",
+                "title": title or (item.get("nature") or "Texte"),
+                "subtitle": _clean(item.get("nature") or item.get("origin")),
+                "text": _clean(snippet),
+                "date": item.get("date") or item.get("datePublication"),
+                "url": legifrance_url(text_id),
+                "id": text_id,
+            })
+    return results
+
+
+def article_versions(article: dict) -> list[dict]:
+    """Versions successives d'un article Légifrance, de la plus récente à la plus ancienne."""
+    versions = []
+    for version in article.get("articleVersions") or []:
+        versions.append({
+            "id": version.get("id"),
+            "status": {"VIGUEUR": "en vigueur", "ABROGE": "abrogé", "MODIFIE": "modifié"}.get(
+                version.get("etat") or "", (version.get("etat") or "").lower()
+            ),
+            "valid_from": _iso_from_ms(version.get("dateDebut")),
+            "valid_until": _iso_from_ms(version.get("dateFin")),
+            "version": version.get("version"),
+            "url": legifrance_url(version.get("id")),
+        })
+    return sorted(versions, key=lambda v: v["valid_from"] or "", reverse=True)
+
+
+def article_modifications(article: dict) -> list[dict]:
+    """Textes qui ont modifié, créé ou abrogé l'article."""
+    links = []
+    for link in article.get("lienModifications") or []:
+        links.append({
+            "title": _clean(link.get("textTitle")),
+            "type": (link.get("linkType") or "").lower(),
+            "date": link.get("datePubliTexte"),
+            "url": legifrance_url(link.get("textCid")),
+        })
+    return links
+
+
+def citing_query(code_key: str, num: str) -> str:
+    """Formule exacte utilisée par la Cour de cassation : « article L. 1234-9 du code du travail »."""
+    pretty = re.sub(r"^([LRD])(\d)", r"\1. \2", num)
+    return f"article {pretty} du {FRENCH_CODES[code_key]['titre'].lower()}"

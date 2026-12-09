@@ -79,7 +79,10 @@ class Settings(BaseSettings):
 
         if problems:
             details = "\n  - ".join(problems)
-            raise ValueError(
+            # RuntimeError et non ValueError : pydantic transformerait une
+            # ValueError en ValidationError qui recopie toutes les valeurs de
+            # configuration (adresse de base avec mot de passe) dans les journaux.
+            raise RuntimeError(
                 "Configuration de production non sécurisée, démarrage refusé :\n  - "
                 + details
                 + "\nPositionnez des secrets forts (>= 32 caractères, générés aléatoirement, "
