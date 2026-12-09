@@ -12,6 +12,7 @@ Routes :
 Sécurité : les credentials PISTE restent côté serveur.
 """
 
+import asyncio
 import os
 import re
 import time
@@ -22,6 +23,14 @@ from fastapi import APIRouter, Header, HTTPException, Query
 from pydantic import BaseModel
 
 from baobab.api.routes.accounts import require_workspace_service
+from baobab.core.analysis_json import parse_analysis_json
+from baobab.core.french_law import (
+    FRENCH_CODES,
+    article_source,
+    decision_source,
+    extract_article_refs,
+    normalize_suggested_refs,
+)
 
 router = APIRouter(tags=["droit-français"])
 
@@ -232,3 +241,94 @@ async def legifrance_consult(
     await require_workspace_service(x_user_token, "legal_fr")
     resource = _validate_resource(resource)
     return await _piste_post(LEGIFRANCE_BASE, f"/consult/{resource}", body)
+
+
+# ─── Sources officielles pour l'analyse juridique ─────────────────────────────
+
+_SUGGEST_PROMPT = """Tu aides un avocat français. Pour la question ci-dessous, indique les articles
+de codes français les plus utiles pour y répondre (au plus 8, les plus directement applicables
+d'abord) et des mots-clés pour chercher la jurisprudence de la Cour de cassation.
+Codes possibles : {codes}.
+Réponds UNIQUEMENT par un objet JSON, sans texte autour :
+{{"articles": [{{"code": "travail", "num": "L1232-1"}}], "jurisprudence": "mots clés", "chambre": "soc"}}
+« chambre » vaut soc, comm, civ1, civ2, civ3, cr ou null.
+
+Question : {question}"""
+
+
+async def _suggest_french_refs(question: str, api_key: str, model: str) -> dict:
+    """Articles et mots-clés proposés par le modèle ; chaque article est ensuite
+    vérifié sur Légifrance, aucun n'est transmis à l'analyse sans son texte officiel."""
+    import anthropic
+
+    client = anthropic.AsyncAnthropic(api_key=api_key)
+    message = await client.beta.messages.create(
+        model=model,
+        max_tokens=2000,
+        output_config={"effort": "low"},
+        betas=["server-side-fallback-2026-07-01"],
+        fallbacks="default",
+        messages=[{
+            "role": "user",
+            "content": _SUGGEST_PROMPT.format(codes=", ".join(FRENCH_CODES), question=question),
+        }],
+    )
+    text = "".join(block.text for block in message.content if block.type == "text")
+    return parse_analysis_json(text) or {}
+
+
+async def _fetch_article(ref: dict) -> dict | None:
+    payload = await _piste_post(
+        LEGIFRANCE_BASE,
+        "/consult/getArticleWithIdAndNum",
+        {"id": FRENCH_CODES[ref["code"]]["id"], "num": ref["num"]},
+    )
+    return article_source(ref["code"], payload)
+
+
+async def _search_decisions(query: str, chamber: str | None, limit: int = 4) -> list[dict]:
+    params = {
+        "query": query,
+        "jurisdiction": "cc",
+        "chamber": chamber,
+        "sort": "scorepub",
+        "order": "desc",
+        "page_size": limit,
+    }
+    payload = await _piste_get(JUDILIBRE_BASE, "/search", params)
+    decisions = [decision_source(item) for item in payload.get("results") or []]
+    return [d for d in decisions if d and d["text"]]
+
+
+async def gather_french_sources(question: str, *, api_key: str | None, model: str) -> list[dict]:
+    """Articles Légifrance et décisions Judilibre pertinents pour la question.
+
+    Ne lève jamais d'exception : une source indisponible est simplement omise,
+    l'analyse continuant avec les autres documents.
+    """
+    if not (PISTE_CLIENT_ID and PISTE_CLIENT_SECRET):
+        return []
+
+    refs = extract_article_refs(question)
+    keywords = question
+    chamber = None
+    if api_key:
+        try:
+            suggestion = await _suggest_french_refs(question, api_key, model)
+            refs += [r for r in normalize_suggested_refs(suggestion.get("articles")) if r not in refs]
+            keywords = str(suggestion.get("jurisprudence") or question)[:200]
+            chamber = suggestion.get("chambre") if suggestion.get("chambre") in {
+                "soc", "comm", "civ1", "civ2", "civ3", "cr"
+            } else None
+        except Exception:
+            pass
+    refs = refs[:8]
+
+    results = await asyncio.gather(
+        *[_fetch_article(ref) for ref in refs],
+        _search_decisions(keywords, chamber),
+        return_exceptions=True,
+    )
+    articles = [r for r in results[:-1] if isinstance(r, dict)]
+    decisions = results[-1] if isinstance(results[-1], list) else []
+    return articles + decisions

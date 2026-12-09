@@ -1,0 +1,201 @@
+"""Droit français : repérage des articles cités et mise en forme des sources officielles.
+
+Les textes viennent de Légifrance (API PISTE de la DILA) et les décisions de
+Judilibre (Cour de cassation), réutilisables sous Licence Ouverte avec mention
+de la source. Ce module ne fait aucun appel réseau : il prépare les demandes et
+met en forme les réponses, ce qui le rend testable sans identifiants PISTE.
+"""
+
+from __future__ import annotations
+
+import html
+import re
+from datetime import UTC, datetime
+
+# Identifiants Légifrance (LEGITEXT) des codes, vérifiés sur l'API le 2026-12-09.
+FRENCH_CODES: dict[str, dict[str, str]] = {
+    "travail": {"id": "LEGITEXT000006072050", "titre": "Code du travail"},
+    "commerce": {"id": "LEGITEXT000005634379", "titre": "Code de commerce"},
+    "civil": {"id": "LEGITEXT000006070721", "titre": "Code civil"},
+    "procedure_civile": {"id": "LEGITEXT000006070716", "titre": "Code de procédure civile"},
+    "penal": {"id": "LEGITEXT000006070719", "titre": "Code pénal"},
+    "consommation": {"id": "LEGITEXT000006069565", "titre": "Code de la consommation"},
+    "monetaire_financier": {"id": "LEGITEXT000006072026", "titre": "Code monétaire et financier"},
+    "securite_sociale": {"id": "LEGITEXT000006073189", "titre": "Code de la sécurité sociale"},
+}
+
+_CODE_NAMES = [
+    (r"code\s+du\s+travail", "travail"),
+    (r"code\s+de\s+commerce", "commerce"),
+    (r"code\s+de\s+proc[ée]dure\s+civile", "procedure_civile"),
+    (r"code\s+civil", "civil"),
+    (r"code\s+p[ée]nal", "penal"),
+    (r"code\s+de\s+la\s+consommation", "consommation"),
+    (r"code\s+mon[ée]taire\s+et\s+financier", "monetaire_financier"),
+    (r"code\s+de\s+la\s+s[ée]curit[ée]\s+sociale", "securite_sociale"),
+]
+
+_FRENCH_HINTS = re.compile(
+    r"\b(droit\s+fran[çc]ais|france|code\s+du\s+travail|code\s+de\s+commerce|"
+    r"code\s+civil|cour\s+de\s+cassation|cass\.|prud['’]?hom|conseil\s+d['’][ée]tat|"
+    r"urssaf|cse\b|smic|rupture\s+conventionnelle|l[ée]gifrance|judilibre|"
+    r"eurl|kbis|greffe\s+du\s+tribunal\s+de\s+commerce)",
+    re.I,
+)
+
+# « L. 1232-1 », « L1232-1 », « R. 1234-9 », « D. 1234-7 », « article L225-38 »
+_PREFIXED_ARTICLE = re.compile(r"\b([LRD])\s?\.?\s?(\d{3,4}(?:-\d+){1,3})\b")
+# « article 1240 du code civil », « art. 9 du code de procédure civile »
+_NUMERIC_ARTICLE = re.compile(r"\bart(?:icle|\.)?\s+(\d{1,4}(?:-\d+)*)\s+(?:du\s+)?(code\s+[^,.;:?!]+)", re.I)
+
+_JURISDICTIONS = {"cc": "Cass.", "ca": "CA", "tj": "TJ", "tcom": "T. com."}
+_CHAMBERS = {
+    "soc": "soc.", "civ1": "1re civ.", "civ2": "2e civ.", "civ3": "3e civ.",
+    "comm": "com.", "cr": "crim.", "mi": "ch. mixte", "pl": "ass. plén.",
+}
+
+
+def is_french_question(question: str, country_code: str | None = None,
+                       jurisdiction_code: str | None = None) -> bool:
+    """La question relève-t-elle du droit français ?"""
+    if (country_code or "").upper() == "FR" or (jurisdiction_code or "").upper().startswith("FR"):
+        return True
+    return bool(_FRENCH_HINTS.search(question or "") or _PREFIXED_ARTICLE.search(question or ""))
+
+
+def _code_from_text(text: str) -> str | None:
+    for pattern, key in _CODE_NAMES:
+        if re.search(pattern, text, re.I):
+            return key
+    return None
+
+
+def extract_article_refs(question: str) -> list[dict[str, str]]:
+    """Articles de codes cités dans la question : [{"code": "travail", "num": "L1232-1"}]."""
+    text = question or ""
+    refs: list[dict[str, str]] = []
+
+    for match in _PREFIXED_ARTICLE.finditer(text):
+        prefix, number = match.groups()
+        # Le code nommé juste après l'article (« L. 110-1 du code du travail ») prime.
+        tail = text[match.end():match.end() + 50]
+        code = _code_from_text(tail) if re.match(r"\s*(?:du|de\s+la)\s+code\b", tail, re.I) else None
+        if code is None:
+            # Code du travail : 4 chiffres avant le tiret (L1232-1) ;
+            # code de commerce : 3 chiffres (L225-38).
+            code = "travail" if len(number.split("-")[0]) == 4 else "commerce"
+        refs.append({"code": code, "num": f"{prefix.upper()}{number}"})
+
+    for number, code_text in _NUMERIC_ARTICLE.findall(text):
+        code = _code_from_text(code_text)
+        if code:
+            refs.append({"code": code, "num": number})
+
+    unique: list[dict[str, str]] = []
+    for ref in refs:
+        if ref not in unique:
+            unique.append(ref)
+    return unique[:8]
+
+
+def normalize_suggested_refs(items) -> list[dict[str, str]]:
+    """Valide les articles proposés par le modèle (codes connus, numéros plausibles)."""
+    refs: list[dict[str, str]] = []
+    for item in items if isinstance(items, list) else []:
+        if not isinstance(item, dict):
+            continue
+        code = str(item.get("code") or "").strip().lower()
+        num = re.sub(r"[\s.]", "", str(item.get("num") or "")).upper()
+        if code in FRENCH_CODES and re.fullmatch(r"[LRD]?\d{1,4}(?:-\d+){0,3}", num):
+            ref = {"code": code, "num": num}
+            if ref not in refs:
+                refs.append(ref)
+    return refs[:8]
+
+
+def _iso_from_ms(value) -> str | None:
+    try:
+        moment = datetime.fromtimestamp(int(value) / 1000, tz=UTC)
+    except (TypeError, ValueError, OverflowError, OSError):
+        return None
+    if moment.year >= 2999:  # Légifrance code « sans fin » le 01/01/2999
+        return None
+    return moment.date().isoformat()
+
+
+def _clean(text: str | None) -> str:
+    text = html.unescape(re.sub(r"<[^>]+>", " ", text or ""))
+    return re.sub(r"\s+", " ", text).strip()
+
+
+def article_source(code_key: str, payload: dict) -> dict | None:
+    """Met en forme la réponse « getArticleWithIdAndNum » de Légifrance."""
+    article = (payload or {}).get("article") or {}
+    text = _clean(article.get("texte") or article.get("texteHtml"))
+    if not article.get("id") or not text:
+        return None
+    code = FRENCH_CODES[code_key]
+    status = {"VIGUEUR": "en vigueur", "ABROGE": "abrogé", "MODIFIE": "modifié"}.get(
+        article.get("etat") or "", (article.get("etat") or "").lower() or "état inconnu"
+    )
+    return {
+        "source": "legifrance",
+        "ref": f"{code['titre']}, art. {article.get('num')}",
+        "code": code["titre"],
+        "num": article.get("num"),
+        "status": status,
+        "valid_from": _iso_from_ms(article.get("dateDebut")),
+        "valid_until": _iso_from_ms(article.get("dateFin")),
+        "text": text,
+        "url": f"https://www.legifrance.gouv.fr/codes/article_lc/{article['id']}",
+        "legifrance_id": article["id"],
+    }
+
+
+def decision_source(item: dict) -> dict | None:
+    """Met en forme un résultat de recherche Judilibre."""
+    if not isinstance(item, dict) or not item.get("id"):
+        return None
+    jurisdiction = _JURISDICTIONS.get(item.get("jurisdiction") or "", (item.get("jurisdiction") or "").upper())
+    chamber = _CHAMBERS.get(item.get("chamber") or "", item.get("chamber") or "")
+    number = item.get("number") or ", ".join(item.get("numbers") or [])
+    date = item.get("decision_date") or ""
+    label = " ".join(part for part in [jurisdiction, chamber] if part)
+    ref = f"{label}, {date}, n° {number}".strip(", ")
+    summary = _clean(item.get("summary"))
+    if not summary:
+        highlights = (item.get("highlights") or {}).get("text") or []
+        summary = _clean(" … ".join(highlights[:3]))
+    return {
+        "source": "judilibre",
+        "ref": ref,
+        "date": date,
+        "solution": item.get("solution"),
+        "ecli": item.get("ecli"),
+        "published": bool(set(item.get("publication") or []) & {"b", "r", "l"}),
+        "text": summary,
+        "url": f"https://www.courdecassation.fr/decision/{item['id']}",
+    }
+
+
+def context_block(source: dict) -> str:
+    """Bloc de contexte transmis au modèle pour une source officielle française."""
+    if source["source"] == "legifrance":
+        period = f"en vigueur depuis le {source['valid_from']}" if source.get("valid_from") else source["status"]
+        if source["status"] != "en vigueur":
+            period = f"{source['status']}" + (f" (fin : {source['valid_until']})" if source.get("valid_until") else "")
+        header = f"{source['ref']} — {period} — Légifrance {source['legifrance_id']}"
+        return f"--- [{header}] ---\n{source['text'][:2500]}"
+    header = f"{source['ref']} — {source.get('solution') or 'solution non précisée'}"
+    if source.get("ecli"):
+        header += f" — {source['ecli']}"
+    return f"--- [{header}] ---\n{source['text'][:1500]}"
+
+
+FRENCH_PROMPT_RULES = (
+    "DROIT FRANÇAIS : les blocs « Code … art. … — Légifrance » sont le texte officiel en vigueur "
+    "et les blocs « Cass. … » des décisions Judilibre. Fonde la réponse sur ces textes, cite "
+    "précisément chaque article (code et numéro) et chaque décision (juridiction, date, numéro). "
+    "N'invente aucun article ni aucune décision ; si un point n'est couvert par aucune source "
+    "fournie, dis-le explicitement.\n"
+)

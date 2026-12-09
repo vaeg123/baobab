@@ -3177,6 +3177,8 @@
             <div class="question-footer">
               <select id="question_domain">
                 <option value="">Tous les domaines</option>
+                <option value="fr_affaires">France — droit des affaires</option>
+                <option value="fr_travail">France — droit du travail</option>
                 <option value="cima">Assurance — CIMA</option>
                 <option value="ohada">Droit des affaires — OHADA</option>
                 <option value="bceao">Banque & Finance — BCEAO</option>
@@ -7899,7 +7901,12 @@ function analyserQuestion() {
   fetch('/api/v1/legal/analyze', {
     method: 'POST',
     headers: analyzeHeaders,
-    body: JSON.stringify({ question: texte, corpus: domaine === 'cima' ? 'cima' : domaine === 'ohada' ? 'ohada' : domaine === 'ci' ? 'ci' : 'all' })
+    body: JSON.stringify({
+      question: texte,
+      corpus: domaine === 'cima' ? 'cima' : domaine === 'ohada' ? 'ohada' : domaine === 'ci' ? 'ci' : 'all',
+      // Droit français : choisi dans la liste, ou espace d'un cabinet établi en France
+      country_code: (domaine.startsWith('fr_') || (!domaine && (state.workspace?.territory || '').toUpperCase() === 'FR')) ? 'FR' : undefined,
+    })
   })
   .then(async r => {
     if (!r.ok) {
@@ -7948,6 +7955,19 @@ function analyserQuestion() {
         </div>
       </div>`).join('');
 
+    // Sources officielles françaises (Légifrance, Judilibre) placées en tête
+    const official = (data.official_sources || []).map(s => `
+      <div class="baobab-source-card">
+        <div class="bsc-meta">${s.source === 'legifrance' ? 'Légifrance · texte officiel' : 'Judilibre · Cour de cassation'}${s.source === 'legifrance' ? ' · ' + escHtml(s.status || '') + (s.valid_from ? ' depuis le ' + escHtml(s.valid_from) : '') : (s.solution ? ' · ' + escHtml(s.solution) : '')}${s.published ? ' · publiée' : ''}</div>
+        <div class="bsc-titre">${escHtml(s.ref)}</div>
+        <div class="bsc-resume">${escHtml((s.text || '').slice(0, 420))}${(s.text || '').length > 420 ? '…' : ''}</div>
+        <div style="display:flex;align-items:center;gap:8px;margin-top:6px">
+          <a href="${escHtml(s.url)}" target="_blank" rel="noopener" class="bsc-link">↗ ${s.source === 'legifrance' ? 'Lire sur Légifrance' : 'Lire la décision'}</a>
+        </div>
+      </div>`).join('');
+    const sourceCount = (data.official_sources || []).length + (data.context_docs || []).length;
+    const allSources = official + docs;
+
     const q = data.quota || {};
     const quotaBadge = q.limit != null
       ? `<div class="baobab-quota-badge">
@@ -7958,13 +7978,13 @@ function analyserQuestion() {
 
     const rtype = data.response_type || 'analyse';
     if (data.fiche) {
-      const sourcesSection = docs ? `
+      const sourcesSection = allSources ? `
         <div class="baobab-sources-block">
           <div class="baobab-sources-title">
             <span class="baobab-sources-icon">📚</span>
-            Sources du corpus (${(data.context_docs||[]).length})
+            Sources (${sourceCount})
           </div>
-          <div class="baobab-sources-grid">${docs}</div>
+          <div class="baobab-sources-grid">${allSources}</div>
         </div>` : '';
 
       let ficheHtml;
@@ -8005,7 +8025,7 @@ function analyserQuestion() {
           <div class="card-block" style="margin:1rem">
             <div style="white-space:pre-wrap;font-size:13px;line-height:1.8;color:var(--fg)">${escHtml(data.analysis)}</div>
           </div>
-          ${docs ? `<div class="baobab-sources-block"><div class="baobab-sources-title"><span class="baobab-sources-icon">📚</span>Sources (${(data.context_docs||[]).length})</div><div class="baobab-sources-grid">${docs}</div></div>` : ''}
+          ${allSources ? `<div class="baobab-sources-block"><div class="baobab-sources-title"><span class="baobab-sources-icon">📚</span>Sources (${sourceCount})</div><div class="baobab-sources-grid">${allSources}</div></div>` : ''}
           ${quotaBadge}
         </div>`;
     } else {

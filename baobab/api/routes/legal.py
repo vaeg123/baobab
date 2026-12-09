@@ -76,7 +76,8 @@ def _json_field(value, fallback):
 ANALYSIS_MODEL = "claude-sonnet-5-5"
 
 
-def _build_prompt(question: str, query_type: str, context: str, n_docs: int) -> str:
+def _build_prompt(question: str, query_type: str, context: str, n_docs: int,
+                  extra_rules: str = "") -> str:
     base = (
         "Tu es BAOBAB, assistant juridique multi-juridictionnel spécialisé en droit français, "
         "européen, africain et international.\n"
@@ -84,6 +85,7 @@ def _build_prompt(question: str, query_type: str, context: str, n_docs: int) -> 
         "Ne présente jamais une source étrangère ou internationale comme directement applicable "
         "sans expliquer son autorité dans la juridiction demandée.\n"
         + TEMPORAL_PROMPT_CONTRACT
+        + extra_rules
         + "FORMAT : retourne UNIQUEMENT un objet JSON valide, sans markdown, sans ``` ni texte autour.\n\n"
     )
 
@@ -816,9 +818,30 @@ async def analyze_question(
         except Exception:
             pass  # on continue sans les textes intégraux si erreur
 
+    # Droit français : textes officiels Légifrance et décisions Judilibre
+    from baobab.core.french_law import FRENCH_PROMPT_RULES, context_block, is_french_question
+
+    api_key = os.environ.get("ANTHROPIC_API_KEY", "")
+    french = req.corpus in ("all", "fr") and is_french_question(
+        req.question, req.country_code, req.jurisdiction_code
+    )
+    mentions_africa = bool(_re.search(
+        r"ohada|cima|ccja|uemoa|cemac|cedeao|afrique|africain|c[ôo]te d['’]ivoire|cameroun|s[ée]n[ée]gal",
+        req.question, _re.I,
+    ))
+    official_sources: list[dict] = []
+    if french:
+        from baobab.api.routes.legal_fr import gather_french_sources
+
+        official_sources = await gather_french_sources(
+            req.question, api_key=api_key or None, model=ANALYSIS_MODEL
+        )
+        if not mentions_africa:
+            docs = []  # le corpus africain ne répond pas à une question de droit français
+
     # Articles OHADA pertinents : l'article exact plutôt que le début d'un Acte entier
     articles: list[dict] = []
-    if req.corpus in ("all", "ohada"):
+    if req.corpus in ("all", "ohada") and (not french or mentions_africa):
         try:
             conn3 = await _conn()
             try:
@@ -828,7 +851,7 @@ async def analyze_question(
         except Exception:
             articles = []  # l'analyse continue avec les documents trouvés
 
-    context_parts = [
+    context_parts = [context_block(source) for source in official_sources] + [
         f"--- [{a['document_ref']} — Article {a['provision_number']}] ---\n{a['content'][:1500]}"
         for a in articles
     ]
@@ -843,7 +866,6 @@ async def analyze_question(
     context = "\n\n".join(context_parts) if context_parts else "Aucun document trouvé dans le corpus."
 
     # Étape 2 : appel Claude (optionnel — dégradé si clé absente)
-    api_key = os.environ.get("ANTHROPIC_API_KEY", "")
     analysis = None
     ai_available = bool(api_key)
 
@@ -853,7 +875,10 @@ async def analyze_question(
         try:
             import anthropic
             client = anthropic.AsyncAnthropic(api_key=api_key)
-            prompt = _build_prompt(req.question, query_type, context, len(docs) + len(articles))
+            prompt = _build_prompt(
+                req.question, query_type, context, len(docs) + len(articles) + len(official_sources),
+                extra_rules=FRENCH_PROMPT_RULES if official_sources else "",
+            )
             # Appel asynchrone : ne bloque plus le serveur pendant la génération.
             # Repli automatique côté API si le modèle décline la demande.
             message = await client.beta.messages.create(
@@ -881,7 +906,7 @@ async def analyze_question(
         fiche = normalize_temporal_fiche(
             fiche,
             as_of=req.as_of,
-            source_documents=[
+            source_documents=[{"ref": source["ref"]} for source in official_sources] + [
                 {"ref": f"{a['document_ref']}, art. {a['provision_number']}"} for a in articles
             ] + docs,
         )
@@ -892,6 +917,8 @@ async def analyze_question(
         "response_type": query_type,
         "context_docs": docs,
         "context_articles": articles,
+        "official_sources": official_sources,
+        "french_law": french,
         "analysis": analysis,
         "fiche": fiche,
         "ai_available": ai_available,

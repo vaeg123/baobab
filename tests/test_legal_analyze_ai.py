@@ -89,3 +89,40 @@ def test_analyze_reports_refusal_without_fiche(monkeypatch):
     body = response.json()
     assert body["fiche"] is None
     assert body["analysis"].startswith("Erreur IA")
+
+
+def test_french_question_is_answered_from_official_sources(monkeypatch):
+    captured = {}
+    _bypass_guards(monkeypatch)
+    _install_fake_anthropic(monkeypatch, captured, '{"type": "analyse", "titre": "Licenciement"}')
+
+    official = [{
+        "source": "legifrance", "ref": "Code du travail, art. L1232-1", "code": "Code du travail",
+        "num": "L1232-1", "status": "en vigueur", "valid_from": "2008-06-27", "valid_until": None,
+        "text": "Il est justifié par une cause réelle et sérieuse.",
+        "url": "https://www.legifrance.gouv.fr/codes/article_lc/LEGIARTI000019071126",
+        "legifrance_id": "LEGIARTI000019071126",
+    }]
+
+    async def fake_gather(question, *, api_key, model):
+        return official
+
+    async def no_ohada(conn, question, limit=6):
+        raise AssertionError("pas de recherche OHADA pour une question de droit français")
+
+    monkeypatch.setattr("baobab.api.routes.legal_fr.gather_french_sources", fake_gather)
+    monkeypatch.setattr(legal, "_search_ohada_provisions", no_ohada)
+
+    response = client.post(
+        "/api/v1/legal/analyze",
+        json={"question": "Licenciement pour insuffisance professionnelle : quelles conditions ?",
+              "country_code": "FR"},
+        headers={"X-User-Token": "token"},
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert body["french_law"] is True
+    assert body["official_sources"][0]["num"] == "L1232-1"
+    prompt = captured["messages"][0]["content"]
+    assert "Code du travail, art. L1232-1" in prompt and "DROIT FRANÇAIS" in prompt
+    assert "Code du travail, art. L1232-1" in body["fiche"]["trajectoire"]["sources_disponibles"]
