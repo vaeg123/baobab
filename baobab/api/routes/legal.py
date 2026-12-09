@@ -17,6 +17,12 @@ from pydantic import BaseModel
 
 from baobab.rate_limit import client_ip, enforce_rate_limit
 from baobab.core.analysis_json import parse_analysis_json
+from baobab.core.text_search import (
+    accent_regex,
+    keywords as _search_keywords,
+    query_terms as _query_terms,
+    stems as _search_stems,
+)
 from baobab.core.temporal import TEMPORAL_PROMPT_CONTRACT, normalize_temporal_fiche
 from baobab.core.africa import OHADA_COUNTRY_CODES, africa_country_payload
 
@@ -376,48 +382,56 @@ async def _search_corpus_impl(req: SearchRequest) -> dict:
             p += 1
 
         where = " AND ".join(conditions)
-        # Snapshot des params filtres uniquement (pour la requête COUNT)
-        filter_params = list(params)
 
         rows = []
+        total = 0
+        document_text = (
+            "to_tsvector('french', coalesce(titre,'') || ' ' || coalesce(resume,'') "
+            "|| ' ' || coalesce(texte_integral,''))"
+        )
+        columns = (
+            "id, ref, type, corpus, juridiction, titre, date_decision, pays, domaine, resume, "
+            "sanction, source_url, country_code, jurisdiction_code, language_code, legal_status, "
+            "official_citation, source_code"
+        )
 
         if req.mode == "fulltext" or req.mode == "hybrid":
-            fts_cond = (
-                f"to_tsvector('french', coalesce(titre,'') || ' ' || coalesce(resume,'') "
-                f"|| ' ' || coalesce(texte_integral,'')) @@ plainto_tsquery('french', ${p})"
-            )
-            rank_expr = (
-                f"ts_rank(to_tsvector('french', coalesce(titre,'') || ' ' || coalesce(resume,'')"
-                f" || ' ' || coalesce(texte_integral,'')), plainto_tsquery('french', ${p})) AS rank"
-            )
-            fts_params = params + [req.query, req.limit, req.offset]
-            fts_p = p + 1  # after query param
-            sql = f"""
-                SELECT id, ref, type, corpus, juridiction, titre, date_decision,
-                       pays, domaine, resume, sanction, source_url, country_code,
-                       jurisdiction_code, language_code, legal_status, official_citation, source_code,
-                       {rank_expr}
-                FROM legal_corpus
-                WHERE {where} AND {fts_cond}
-                ORDER BY rank DESC
-                LIMIT ${fts_p} OFFSET ${fts_p+1}
-            """
-            rows = await conn.fetch(sql, *fts_params)
+            # 1) tous les mots (précis) ; 2) à défaut, au moins un mot significatif,
+            # les documents qui en contiennent le plus étant classés en tête.
+            or_terms = " | ".join(_query_terms(req.query, limit=10))
+            attempts = [("plainto_tsquery", req.query)]
+            if or_terms:
+                attempts.append(("to_tsquery", or_terms))
+            for tsquery_function, query_value in attempts:
+                tsquery = f"{tsquery_function}('french', ${p})"
+                fts_cond = f"{document_text} @@ {tsquery}"
+                sql = f"""
+                    SELECT {columns}, ts_rank({document_text}, {tsquery}) AS rank
+                    FROM legal_corpus
+                    WHERE {where} AND {fts_cond}
+                    ORDER BY rank DESC
+                    LIMIT ${p + 1} OFFSET ${p + 2}
+                """
+                rows = await conn.fetch(sql, *params, query_value, req.limit, req.offset)
+                if rows:
+                    total = await conn.fetchval(
+                        f"SELECT COUNT(*) FROM legal_corpus WHERE {where} AND {fts_cond}",
+                        *params, query_value,
+                    )
+                    break
 
-        # Fallback ILIKE si FTS vide ou mode semantic/ilike
+        # Repli par mots-clés (sans les mots vides) si la recherche plein texte ne trouve rien
         if not rows:
-            keywords = [w for w in req.query.split() if len(w) > 3][:6]
-            if not keywords:
-                keywords = [req.query]
+            words = _search_keywords(req.query, limit=6) or [req.query.strip()]
             like_parts = []
             score_parts = []
             ilike_params = list(params)
             ip = p
-            for kw in keywords:
+            for kw in words:
                 like_parts.append(
                     f"(titre ILIKE ${ip} OR resume ILIKE ${ip} OR texte_integral ILIKE ${ip})"
                 )
-                # Score : titre/résumé matchent = 3pts, texte_intégral = 1pt
+                # Score : titre/résumé = 3 points, texte intégral = 1 point
                 score_parts.append(
                     f"(CASE WHEN titre ILIKE ${ip} OR resume ILIKE ${ip} THEN 3 ELSE 0 END)"
                     f" + (CASE WHEN texte_integral ILIKE ${ip} THEN 1 ELSE 0 END)"
@@ -426,23 +440,20 @@ async def _search_corpus_impl(req: SearchRequest) -> dict:
                 ip += 1
             like_cond = " OR ".join(like_parts)
             relevance = " + ".join(score_parts) if score_parts else "1"
-            ilike_params += [req.limit, req.offset]
             sql = f"""
-                SELECT id, ref, type, corpus, juridiction, titre, date_decision,
-                       pays, domaine, resume, sanction, source_url, country_code,
-                       jurisdiction_code, language_code, legal_status, official_citation, source_code,
-                       ({relevance})::float AS rank
+                SELECT {columns}, ({relevance})::float AS rank
                 FROM legal_corpus
                 WHERE {where} AND ({like_cond})
                 ORDER BY rank DESC, date_decision DESC NULLS LAST
                 LIMIT ${ip} OFFSET ${ip+1}
             """
-            rows = await conn.fetch(sql, *ilike_params)
+            rows = await conn.fetch(sql, *ilike_params, req.limit, req.offset)
+            total = await conn.fetchval(
+                f"SELECT COUNT(*) FROM legal_corpus WHERE {where} AND ({like_cond})",
+                *ilike_params,
+            )
 
         results = [_row_to_doc(r, float(r["rank"])) for r in rows]
-
-        count_sql = f"SELECT COUNT(*) FROM legal_corpus WHERE {where}"
-        total = await conn.fetchval(count_sql, *filter_params)
 
         return {
             "query": req.query,
@@ -681,6 +692,49 @@ async def get_document_rendition_content(
         await conn.close()
 
 
+async def _search_ohada_provisions(conn, question: str, limit: int = 6) -> list[dict]:
+    """Articles des Actes uniformes OHADA les plus proches de la question.
+
+    Recherche tolérante aux accents et aux sauts de ligne de la numérisation :
+    chaque racine de mot présente dans l'article rapporte un point.
+    """
+    word_stems = _search_stems(question)
+    if not word_stems:
+        return []
+    params: list = []
+    score_parts = []
+    for index, stem in enumerate(word_stems, start=1):
+        score_parts.append(f"(CASE WHEN p.content ~* ${index} THEN 1 ELSE 0 END)")
+        params.append(accent_regex(stem))
+    min_score = 2 if len(word_stems) >= 2 else 1
+    sql = f"""
+        SELECT * FROM (
+            SELECT p.provision_id, p.provision_number, p.content, c.id AS document_id,
+                   c.ref AS document_ref, c.titre AS document_title, c.source_url,
+                   ({" + ".join(score_parts)}) AS score
+            FROM legal_provisions p JOIN legal_corpus c ON c.id = p.document_id
+            WHERE c.corpus = 'ohada' AND c.type = 'acte_uniforme'
+        ) scored
+        WHERE score >= {min_score}
+        ORDER BY score DESC, length(content) ASC
+        LIMIT {int(limit)}
+    """
+    rows = await conn.fetch(sql, *params)
+    return [
+        {
+            "provision_id": str(row["provision_id"]),
+            "provision_number": row["provision_number"],
+            "content": " ".join((row["content"] or "").split()),
+            "document_id": str(row["document_id"]),
+            "document_ref": row["document_ref"],
+            "document_title": row["document_title"],
+            "source_url": row["source_url"],
+            "score": int(row["score"]),
+        }
+        for row in rows
+    ]
+
+
 @router.post("/legal/analyze")
 async def analyze_question(
     req: AnalyzeRequest,
@@ -762,7 +816,22 @@ async def analyze_question(
         except Exception:
             pass  # on continue sans les textes intégraux si erreur
 
-    context_parts = []
+    # Articles OHADA pertinents : l'article exact plutôt que le début d'un Acte entier
+    articles: list[dict] = []
+    if req.corpus in ("all", "ohada"):
+        try:
+            conn3 = await _conn()
+            try:
+                articles = await _search_ohada_provisions(conn3, req.question)
+            finally:
+                await conn3.close()
+        except Exception:
+            articles = []  # l'analyse continue avec les documents trouvés
+
+    context_parts = [
+        f"--- [{a['document_ref']} — Article {a['provision_number']}] ---\n{a['content'][:1500]}"
+        for a in articles
+    ]
     for d in docs:
         ref = d["ref"] or d["titre"] or "Document"
         resume = (d["resume"] or "").strip()
@@ -784,7 +853,7 @@ async def analyze_question(
         try:
             import anthropic
             client = anthropic.AsyncAnthropic(api_key=api_key)
-            prompt = _build_prompt(req.question, query_type, context, len(docs))
+            prompt = _build_prompt(req.question, query_type, context, len(docs) + len(articles))
             # Appel asynchrone : ne bloque plus le serveur pendant la génération.
             # Repli automatique côté API si le modèle décline la demande.
             message = await client.beta.messages.create(
@@ -812,7 +881,9 @@ async def analyze_question(
         fiche = normalize_temporal_fiche(
             fiche,
             as_of=req.as_of,
-            source_documents=docs,
+            source_documents=[
+                {"ref": f"{a['document_ref']}, art. {a['provision_number']}"} for a in articles
+            ] + docs,
         )
 
     return {
@@ -820,6 +891,7 @@ async def analyze_question(
         "corpus": req.corpus,
         "response_type": query_type,
         "context_docs": docs,
+        "context_articles": articles,
         "analysis": analysis,
         "fiche": fiche,
         "ai_available": ai_available,
@@ -961,13 +1033,14 @@ async def search_ohada_articles(query: str, limit: int = 100):
                          AND r.provision_ref='Article '||p.provision_number) AS citation_count
                FROM legal_provisions p JOIN legal_corpus c ON c.id=p.document_id
                WHERE c.corpus='ohada' AND c.type='acte_uniforme'
-                 AND (p.provision_number ILIKE $1 OR p.content ILIKE $2 OR c.ref ILIKE $2 OR c.titre ILIKE $2)
+                 AND (p.provision_number ILIKE $1 OR p.content ~* $4 OR c.ref ILIKE $2 OR c.titre ILIKE $2)
                ORDER BY CASE WHEN p.provision_number ILIKE $1 THEN 0 ELSE 1 END,
                         c.ref,CASE WHEN p.provision_number ~ '^[0-9]+$' THEN p.provision_number::int ELSE 999999 END,
                         p.provision_number LIMIT $3""",
             query,
             f"%{query}%",
             limit,
+            accent_regex(query),
         )
         return {
             "query": query,
@@ -1002,10 +1075,10 @@ async def ohada_code_articles(document_id: str, query: str | None = None, limit:
                          AND r.relation_type='EXPLICITLY_CITES_PROVISION'
                          AND r.provision_ref='Article '||legal_provisions.provision_number) AS citation_count
                FROM legal_provisions WHERE document_id=$1::uuid
-                 AND ($2::text IS NULL OR provision_number ILIKE $2 OR content ILIKE $3)
+                 AND ($2::text IS NULL OR provision_number ILIKE $2 OR content ~* $3)
                ORDER BY CASE WHEN provision_number ~ '^[0-9]+$' THEN provision_number::int ELSE 999999 END,
                         provision_number LIMIT $4""",
-            document_id, query, f"%{query}%" if query else None, limit,
+            document_id, query, accent_regex(query) if query else None, limit,
         )
         return {"document": dict(document), "results": [dict(row) for row in rows], "total": len(rows)}
     finally:
