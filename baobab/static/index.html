@@ -3794,20 +3794,20 @@
     <div id="tab-espace" class="tab-panel">
       <div class="container">
         <div class="page-title">Espace & Abonnement</div>
-        <div class="page-sub">Gérez votre espace BAOBAB et activez un abonnement payant.</div>
+        <div class="page-sub" id="espace-sub">Gérez votre espace BAOBAB et activez un abonnement payant.</div>
 
         <div class="plan-grid">
-          <div class="plan-card">
+          <div class="plan-card" id="account-plan-free">
             <div class="plan-name">Gratuit</div>
-            <div class="plan-price">0 <span style="font-size:14px;font-weight:400;color:var(--sub)">FCFA</span></div>
+            <div class="plan-price" id="account-price-free">0 <span style="font-size:14px;font-weight:400;color:var(--sub)">XOF/mois</span></div>
             <div class="plan-detail">Espace personnel · 1 demande interne incluse</div>
           </div>
-          <div class="plan-card featured">
+          <div class="plan-card featured" id="account-plan-basic">
             <div class="plan-name">Professionnel ★</div>
             <div class="plan-price" id="account-price-basic">5 000 <span style="font-size:14px;font-weight:400;color:var(--sub)">XOF/mois</span></div>
             <div class="plan-detail">Demandes illimitées · Dashboards juridiques · Alertes</div>
           </div>
-          <div class="plan-card">
+          <div class="plan-card" id="account-plan-premium">
             <div class="plan-name">Cabinet & Équipe</div>
             <div class="plan-price" id="account-price-premium">10 000 <span style="font-size:14px;font-weight:400;color:var(--sub)">XOF/mois</span></div>
             <div class="plan-detail">Accès complet + tous les verticaux + support prioritaire</div>
@@ -3816,7 +3816,7 @@
 
         <div class="grid-2">
           <div>
-            <div class="card">
+            <div class="card" id="workspace-create-card">
               <div class="card-header"><div class="card-icon">B</div><span class="card-title">Créer un espace gratuit</span></div>
               <div class="card-body">
                 <div class="form-group"><label>Nom du responsable</label><input type="text" id="workspace_owner" placeholder="Awa Kouassi" /></div>
@@ -5465,6 +5465,7 @@ function switchTab(name) {
   if (panel) panel.classList.add('active');
   if (navBtn) navBtn.classList.add('active');
   if (name === 'afrique') loadAfricaCoverage();
+  if (name === 'espace') renderSubscriptionTab();
   closeSidebar();
 }
 
@@ -5766,8 +5767,8 @@ function _renderPaymentBadge(workspace) {
       <div style="font-size:12px;color:var(--sub);margin-top:2px">${dateStr}</div>
     </div>
     <div style="text-align:right;flex-shrink:0">
-      <div style="font-size:16px;font-weight:700;color:var(--text)">${formatBillingPrice(amount, currency)}</div>
-      <div style="font-size:10px;color:var(--sub);text-transform:uppercase;letter-spacing:0.5px">par mois</div>
+      <div style="font-size:16px;font-weight:700;color:var(--text)">${workspace.subscription_status === 'unlimited_grant' ? 'Offert' : formatBillingPrice(amount, currency)}</div>
+      <div style="font-size:10px;color:var(--sub);text-transform:uppercase;letter-spacing:0.5px">${workspace.subscription_status === 'unlimited_grant' ? 'par BAOBAB' : 'par mois'}</div>
     </div>
   `;
 
@@ -5796,7 +5797,7 @@ function renderClientWorkspace(workspace) {
 
   const planLabel = workspace.subscription_status === 'unlimited_grant'
     ? 'Accès illimité — offert par BAOBAB'
-    : `${(workspace.plan_details || {}).name || workspace.plan} — ${workspace.subscription_status}`;
+    : `${(workspace.plan_details || {}).name || workspace.plan} — ${subscriptionStatusLabel(workspace.subscription_status)}`;
   const legalPacks = workspace.legal_packs || [];
   ['basic', 'premium'].forEach(plan => {
     const price = localizedPlanPrice(plan, workspace.territory);
@@ -5806,11 +5807,7 @@ function renderClientWorkspace(workspace) {
     const planName = plan === 'basic' ? 'Professionnel' : 'Cabinet & Équipe';
     if (checkoutOption) checkoutOption.textContent = `${planName} — ${formatBillingPrice(price.amount, price.currency)} / mois`;
   });
-  const mobileMoneyCard = document.getElementById('mobile-money-card');
-  if (mobileMoneyCard) {
-    const mobileMoneyAvailable = ['XOF', 'XAF'].includes(workspace.billing_currency);
-    mobileMoneyCard.style.display = mobileMoneyAvailable ? '' : 'none';
-  }
+  renderSubscriptionTab();
 
   document.getElementById('client-title').textContent =
     branding.display_name || workspace.organization_name;
@@ -6700,21 +6697,77 @@ async function createWorkspace() {
   } finally { btn.disabled = false; btn.innerHTML = 'Créer mon espace gratuit'; }
 }
 
+function subscriptionStatusLabel(status) {
+  const labels = {
+    active: 'Actif',
+    unlimited_grant: 'Accès illimité offert par BAOBAB',
+    free: 'Gratuit',
+    pending: 'Paiement en attente',
+    pending_payment: 'Paiement en attente',
+    expired: 'Expiré',
+    suspended: 'Suspendu',
+    cancelled: 'Résilié',
+  };
+  return labels[status] || status || '—';
+}
+
+function activeWorkspace() {
+  return state.workspace || currentWorkspace;
+}
+
+// Page « Abonnement » : montre l'espace réellement ouvert (connexion directe
+// ou depuis AvocAssist) au lieu d'un formulaire de création vide.
+function renderSubscriptionTab() {
+  const ws = activeWorkspace();
+  const createCard = document.getElementById('workspace-create-card');
+  if (createCard) createCard.style.display = ws ? 'none' : '';
+  if (!ws) return;
+
+  const unlimited = ws.subscription_status === 'unlimited_grant';
+  ['free', 'basic', 'premium'].forEach(plan => {
+    const price = localizedPlanPrice(plan, ws.territory);
+    const priceEl = document.getElementById(`account-price-${plan}`);
+    if (priceEl) priceEl.innerHTML = `${price.amount.toLocaleString('fr-FR')} <span style="font-size:14px;font-weight:400;color:var(--sub)">${price.currency}/mois</span>`;
+    const card = document.getElementById(`account-plan-${plan}`);
+    if (!card) return;
+    const isCurrent = ws.plan === plan;
+    card.classList.toggle('featured', isCurrent);
+    const nameEl = card.querySelector('.plan-name');
+    if (nameEl) {
+      const baseName = { free: 'Gratuit', basic: 'Professionnel', premium: 'Cabinet & Équipe' }[plan];
+      nameEl.textContent = isCurrent ? `${baseName} — votre offre` : baseName;
+    }
+  });
+
+  const sub = document.getElementById('espace-sub');
+  if (sub) sub.textContent = unlimited
+    ? 'Votre accès illimité est offert par BAOBAB : aucun paiement n’est nécessaire.'
+    : 'Gérez votre espace BAOBAB et votre abonnement.';
+
+  const mobileMoneyCard = document.getElementById('mobile-money-card');
+  if (mobileMoneyCard) {
+    const mobileMoneyAvailable = ['XOF', 'XAF'].includes(ws.billing_currency);
+    mobileMoneyCard.style.display = (!unlimited && mobileMoneyAvailable) ? '' : 'none';
+  }
+  renderWorkspaceBox(ws);
+}
+
 function renderWorkspaceBox(ws) {
   const plan = (ws.plan_details || {});
+  const unlimited = ws.subscription_status === 'unlimited_grant';
+  const price = localizedPlanPrice(ws.plan, ws.territory);
   document.getElementById('workspace-results').innerHTML = `
     <div class="info-grid">
       <div class="info-item">Nom de la structure<strong>${escHtml(ws.organization_name)}</strong></div>
-      <div class="info-item">Offre<strong>${plan.name || ws.plan}</strong></div>
-      <div class="info-item">Statut<strong>${ws.subscription_status}</strong></div>
-      <div class="info-item">Demandes<strong>${ws.internal_requests_used || 0}</strong></div>
-    </div>
-    <div class="code-box" style="margin-top:10px;font-size:12px">
-Connectez-vous avec votre adresse email et votre mot de passe.
+      <div class="info-item">Offre<strong>${escHtml(plan.name || ws.plan)}</strong></div>
+      <div class="info-item">Statut<strong>${escHtml(subscriptionStatusLabel(ws.subscription_status))}</strong></div>
+      <div class="info-item">Tarif<strong>${unlimited ? 'Offert' : (price.amount === undefined ? '—' : `${formatBillingPrice(price.amount, price.currency)} / mois`)}</strong></div>
+      <div class="info-item">Demandes internes<strong>${ws.internal_requests_used || 0}</strong></div>
     </div>`;
 }
 
 async function submitInternalRequest() {
+  const currentWorkspace = activeWorkspace();
   if (!currentWorkspace) { alert('Créez d\'abord votre espace.'); return; }
   const btn     = document.getElementById('internal-request-btn');
   const subject = document.getElementById('internal_subject').value.trim();
@@ -6738,6 +6791,7 @@ async function submitInternalRequest() {
 }
 
 async function startCheckout() {
+  const currentWorkspace = activeWorkspace();
   if (!currentWorkspace) { alert('Créez d\'abord votre espace.'); return; }
   const btn    = document.getElementById('checkout-btn');
   const result = document.getElementById('checkout-result');
