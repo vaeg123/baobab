@@ -22,7 +22,7 @@ ARTICLE = {
         "texte": "Le salarié titulaire d'un contrat de travail à durée indéterminée, licencié alors qu'il compte 8 mois d'ancienneté ininterrompus…",
         "dateDebut": 1506211200000,
         "dateFin": 32472144000000,
-        "fullSectionsTitre": "Partie législative > Livre II > Titre III",
+        "fullSectionsTitre": "Partie législative &gt; Livre II &gt; Titre III",
         "articleVersions": [
             {"id": "LEGIARTI000006901122", "etat": "MODIFIE", "dateDebut": 1209600000000, "dateFin": 1214524800000, "version": "1.0"},
             {"id": "LEGIARTI000035644154", "etat": "VIGUEUR", "dateDebut": 1506211200000, "dateFin": 32472144000000, "version": "3.0"},
@@ -124,8 +124,9 @@ def test_unified_search_legifrance_falls_back_to_any_word(client, monkeypatch):
     monkeypatch.setattr(legal_fr, "_piste_post", fake_post)
     r = client.post("/api/v1/legal-fr/search", json={"query": "indemnité licenciement", "source": "legifrance", "scope": "code_travail"})
     assert r.status_code == 200
-    assert criteria == ["TOUS_LES_MOTS_DANS_UN_CHAMP", "UN_DES_MOTS"]
-    assert r.json()["total"] == 42
+    assert criteria == ["EXACTE", "TOUS_LES_MOTS_DANS_UN_CHAMP"]
+    assert r.json()["total"] is None  # Légifrance compte les codes, pas les articles
+    assert r.json()["results"][0]["status"] == "en vigueur"
 
 
 def test_article_sheet_combines_versions_and_citing_decisions(client, monkeypatch):
@@ -142,10 +143,25 @@ def test_article_sheet_combines_versions_and_citing_decisions(client, monkeypatc
     d = r.json()
     assert d["ref"] == "Code du travail, art. L1234-9" and d["status"] == "en vigueur"
     assert len(d["versions"]) == 3 and d["decisions_total"] == 57
-    assert d["section"].startswith("Partie législative")
+    assert d["section"] == "Partie législative > Livre II > Titre III"
 
 
 def test_article_sheet_rejects_bad_input(client):
     assert client.get("/api/v1/legal-fr/article", params={"code": "inconnu", "num": "L1"}).status_code == 422
     assert client.get("/api/v1/legal-fr/article", params={"code": "travail", "num": "abc"}).status_code == 422
     assert client.get("/api/v1/legal-fr/article-version", params={"id": "../x"}).status_code == 422
+
+
+def test_jorf_results_are_one_per_text_without_internal_status():
+    payload = {"totalResultNumber": 584, "results": [{
+        "titles": [{"id": "JORFTEXT000047294700", "title": "Accord relatif au télétravail"}],
+        "sections": [{"title": "Annexe", "extracts": [
+            {"id": "JORFARTI000047294788", "legalStatus": "INITIALE", "values": ["jours de télétravail"]},
+            {"id": "JORFARTI000047294789", "legalStatus": "INITIALE", "values": ["lieux d'exercice"]},
+        ]}],
+    }]}
+    results = legifrance_results(payload)
+    assert len(results) == 1
+    assert results[0]["kind"] == "texte" and results[0]["status"] is None
+    assert results[0]["url"] == "https://www.legifrance.gouv.fr/jorf/id/JORFTEXT000047294700"
+    assert "jours de télétravail" in results[0]["text"]

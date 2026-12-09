@@ -38,6 +38,7 @@ from baobab.core.french_law import (
     legifrance_search_body,
     normalize_suggested_refs,
 )
+from baobab.core.french_law import _clean as _clean_text
 
 router = APIRouter(tags=["droit-français"])
 
@@ -386,7 +387,9 @@ async def unified_search(req: UnifiedSearchRequest, x_user_token: str | None = H
     as_of_ms = int(time.time() // 86400 * 86400 * 1000)
     payload: dict = {}
     # Tous les mots d'abord (précis) ; à défaut, l'un des mots.
-    for criterion in ("TOUS_LES_MOTS_DANS_UN_CHAMP", "UN_DES_MOTS"):
+    # Expression exacte d'abord, puis tous les mots, puis l'un des mots.
+    criteria = ("EXACTE", "TOUS_LES_MOTS_DANS_UN_CHAMP", "UN_DES_MOTS") if " " in query else ("TOUS_LES_MOTS_DANS_UN_CHAMP",)
+    for criterion in criteria:
         payload = await _piste_post(
             LEGIFRANCE_BASE, "/search",
             legifrance_search_body(query, scope, page, page_size, criterion, as_of_ms),
@@ -394,8 +397,9 @@ async def unified_search(req: UnifiedSearchRequest, x_user_token: str | None = H
         if payload.get("results"):
             break
     results = legifrance_results(payload)
-    return {"source": "legifrance", "scope": scope,
-            "total": payload.get("totalResultNumber") or len(results), "page": page, "results": results}
+    # Pour les codes, Légifrance compte les codes trouvés et non les articles.
+    total = None if LEGIFRANCE_SCOPES[scope]["fond"] == "CODE_DATE" else payload.get("totalResultNumber")
+    return {"source": "legifrance", "scope": scope, "total": total, "page": page, "results": results}
 
 
 @router.get("/legal-fr/article")
@@ -434,7 +438,7 @@ async def french_article(
 
     return {
         **source,
-        "section": article.get("fullSectionsTitre") or article.get("sectionParentTitre"),
+        "section": _clean_text(article.get("fullSectionsTitre") or article.get("sectionParentTitre")),
         "versions": article_versions(article),
         "modifications": article_modifications(article),
         "decisions": decisions,

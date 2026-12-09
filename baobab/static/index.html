@@ -9718,7 +9718,7 @@ function frDecisionCard(d) {
 function frRenderResults(data) {
   const box = document.getElementById('fr-results');
   const items = data.results || [];
-  const total = data.total || items.length;
+  const total = data.total;
   const pg = document.getElementById('fr-pagination');
 
   if (!items.length) {
@@ -9748,7 +9748,7 @@ function frRenderResults(data) {
 
   const lbl = document.getElementById('fr-page-label');
   pg.style.display = 'flex';
-  lbl.textContent = `Page ${frState.page + 1} — ${pluralFr(total, 'résultat')}`;
+  lbl.textContent = total ? `Page ${frState.page + 1} — ${pluralFr(total, 'résultat')}` : `Page ${frState.page + 1}`;
   document.getElementById('fr-prev').disabled = frState.page === 0;
   document.getElementById('fr-next').disabled = items.length < 10;
 }

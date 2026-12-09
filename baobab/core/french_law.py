@@ -255,7 +255,7 @@ def legifrance_search_body(query: str, scope: str, page: int, page_size: int,
             "pageNumber": page + 1,
             "pageSize": page_size,
             "operateur": "ET",
-            "sort": "PERTINENCE",
+            "sort": "SIGNATURE_DATE_DESC" if config["fond"] == "JORF" else "PERTINENCE",
             "typePagination": "ARTICLE" if config["fond"] == "CODE_DATE" else "DEFAUT",
         },
     }
@@ -268,48 +268,53 @@ def code_key_from_title(title: str | None) -> str | None:
     return None
 
 
+_STATUS_LABELS = {"VIGUEUR": "en vigueur", "ABROGE": "abrogé", "MODIFIE": "modifié",
+                  "VIGUEUR_DIFF": "en vigueur différée", "PERIME": "périmé", "ANNULE": "annulé"}
+
+
 def legifrance_results(payload: dict) -> list[dict]:
-    """Résultats de recherche Légifrance mis en forme (articles ou textes)."""
+    """Résultats de recherche Légifrance : un résultat par article de code,
+    un résultat par texte pour les autres fonds (JORF, lois, conventions)."""
     results: list[dict] = []
     for item in (payload or {}).get("results") or []:
         titles = item.get("titles") or []
         main = titles[0] if titles else {}
         title = _clean(main.get("title") or item.get("title"))
         text_id = main.get("id") or main.get("cid") or item.get("id")
+        code_key = code_key_from_title(title)
         extracts = [
             (section, extract)
             for section in item.get("sections") or []
             for extract in section.get("extracts") or []
         ]
-        if extracts:
-            for section, extract in extracts:
-                num = extract.get("num")
-                article_id = extract.get("id")
-                code_key = code_key_from_title(title)
-                results.append({
-                    "kind": "article",
-                    "title": f"{title}, art. {num}" if num else title,
-                    "subtitle": _clean(section.get("title")),
-                    "text": _clean(" … ".join(extract.get("values") or [])),
-                    "status": extract.get("legalStatus"),
-                    "url": legifrance_url(article_id) or legifrance_url(text_id),
-                    "code": code_key,
-                    "num": num,
-                    "id": article_id,
-                })
-        else:
-            snippet = item.get("text") or " … ".join(
-                value for extract in item.get("extracts") or [] for value in extract.get("values") or []
-            )
+        articles = [(s, e) for s, e in extracts if code_key and e.get("num")]
+        for section, extract in articles:
             results.append({
-                "kind": "texte",
-                "title": title or (item.get("nature") or "Texte"),
-                "subtitle": _clean(item.get("nature") or item.get("origin")),
-                "text": _clean(snippet),
-                "date": item.get("date") or item.get("datePublication"),
-                "url": legifrance_url(text_id),
-                "id": text_id,
+                "kind": "article",
+                "title": f"{title}, art. {extract['num']}",
+                "subtitle": _clean(section.get("title")),
+                "text": _clean(" … ".join(extract.get("values") or [])),
+                "status": _STATUS_LABELS.get(extract.get("legalStatus") or ""),
+                "url": legifrance_url(extract.get("id")) or legifrance_url(text_id),
+                "code": code_key,
+                "num": extract["num"],
+                "id": extract.get("id"),
             })
+        if articles:
+            continue
+        snippets = [item.get("text") or ""] + [
+            value for _, extract in extracts for value in extract.get("values") or []
+        ] + [value for extract in item.get("extracts") or [] for value in extract.get("values") or []]
+        results.append({
+            "kind": "texte",
+            "title": title or "Texte",
+            "subtitle": _clean(item.get("nature") or main.get("nature")),
+            "text": _clean(" … ".join(v for v in snippets if v))[:800],
+            "date": item.get("date") or item.get("datePublication") or item.get("dateSignature"),
+            "status": _STATUS_LABELS.get(item.get("etat") or main.get("etat") or ""),
+            "url": legifrance_url(text_id),
+            "id": text_id,
+        })
     return results
 
 
