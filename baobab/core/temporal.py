@@ -138,7 +138,9 @@ def normalize_temporal_fiche(
                 })
 
     trajectory = {
-        "date_analyse": _text(trajectory.get("date_analyse")) or analysis_date,
+        # La date vient du serveur (date demandée, sinon date du jour) : le modèle
+        # ne connaît pas la date du jour et en inventait une (ex. 2025-01-01).
+        "date_analyse": analysis_date,
         "passe": past,
         "present": present,
         "futur": future,

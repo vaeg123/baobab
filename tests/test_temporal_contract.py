@@ -50,3 +50,16 @@ def test_existing_structured_future_is_preserved():
     fiche = {"trajectoire": {"present": {}, "passe": [], "futur": future, "actions": []}}
     result = normalize_temporal_fiche(fiche, as_of="2026-08-29", source_documents=[])
     assert result["trajectoire"]["futur"] == future
+
+
+def test_server_date_overrides_date_invented_by_model():
+    fiche = {"type": "analyse", "trajectoire": {"date_analyse": "2025-01-01"}}
+    result = normalize_temporal_fiche(fiche, as_of=None, source_documents=[])
+    assert result["trajectoire"]["date_analyse"] == date.today().isoformat()
+
+    dated = normalize_temporal_fiche(
+        {"trajectoire": {"date_analyse": "2025-01-01"}},
+        as_of=date(2026, 3, 1),
+        source_documents=[],
+    )
+    assert dated["trajectoire"]["date_analyse"] == "2026-03-01"
