@@ -13,6 +13,7 @@ Sécurité : les credentials PISTE restent côté serveur.
 """
 
 import asyncio
+import datetime
 import os
 import re
 import time
@@ -39,6 +40,7 @@ from baobab.core.french_law import (
     normalize_suggested_refs,
 )
 from baobab.core.french_law import _clean as _clean_text
+from baobab.core.french_law import local_article_sheet, local_article_source, pick_version
 
 router = APIRouter(tags=["droit-français"])
 
@@ -291,7 +293,31 @@ async def _suggest_french_refs(question: str, api_key: str, model: str) -> dict:
     return parse_analysis_json(text) or {}
 
 
+async def _local_versions(code: str, num: str) -> list[dict]:
+    """Versions d'un article dans la base locale (fonds LEGI de la DILA) ; [] si absente."""
+    try:
+        from baobab.api.routes.legal import _conn
+        conn = await _conn()
+    except Exception:
+        return []
+    try:
+        rows = await conn.fetch(
+            """SELECT legiarti_id, num, status, valid_from, valid_until, section_path, content, nota, modified_by
+               FROM legal_fr_articles WHERE code_key = $1 AND num = $2
+               ORDER BY valid_from DESC NULLS LAST""",
+            code, num,
+        )
+        return [dict(row) for row in rows]
+    except Exception:  # table pas encore créée : on se rabat sur Légifrance
+        return []
+    finally:
+        await conn.close()
+
+
 async def _fetch_article(ref: dict) -> dict | None:
+    current = pick_version(await _local_versions(ref["code"], ref["num"]))
+    if current:
+        return local_article_source(ref["code"], current)
     payload = await _piste_post(
         LEGIFRANCE_BASE,
         "/consult/getArticleWithIdAndNum",
@@ -402,10 +428,23 @@ async def unified_search(req: UnifiedSearchRequest, x_user_token: str | None = H
     return {"source": "legifrance", "scope": scope, "total": total, "page": page, "results": results}
 
 
+async def _citing_decisions(code: str, num: str) -> tuple[list[dict], int | None]:
+    try:
+        citing = await _piste_get(JUDILIBRE_BASE, "/search", {
+            "query": citing_query(code, num), "operator": "exact",
+            "sort": "scorepub", "order": "desc", "page_size": 8,
+        })
+    except HTTPException:
+        return [], None
+    decisions = [d for d in (decision_source(i) for i in citing.get("results") or []) if d]
+    return decisions, citing.get("total") or len(decisions)
+
+
 @router.get("/legal-fr/article")
 async def french_article(
     code: str = Query(...),
     num: str = Query(...),
+    date: str | None = Query(default=None),
     x_user_token: str | None = Header(default=None),
 ):
     """Fiche d'un article de code : texte en vigueur, versions, textes modificateurs,
@@ -416,6 +455,23 @@ async def french_article(
     num = re.sub(r"[\s.]", "", num).upper()
     if not re.fullmatch(r"[LRD]?\d{1,4}(?:-\d+){0,3}", num):
         raise HTTPException(422, "Numéro d'article invalide.")
+    as_of = None
+    if date:
+        try:
+            as_of = datetime.date.fromisoformat(date)
+        except ValueError:
+            raise HTTPException(422, "Date invalide (AAAA-MM-JJ).")
+
+    # Base locale d'abord (rapide, historique complet, version à une date).
+    rows = await _local_versions(code, num)
+    if rows:
+        sheet = local_article_sheet(code, rows, as_of)
+        if not sheet:
+            raise HTTPException(404, "Aucune version de cet article n'était en vigueur à cette date.")
+        sheet["decisions"], sheet["decisions_total"] = await _citing_decisions(code, num)
+        return sheet
+    if as_of:
+        raise HTTPException(404, "Version à une date disponible seulement pour les codes importés.")
 
     payload = await _piste_post(
         LEGIFRANCE_BASE, "/consult/getArticleWithIdAndNum", {"id": FRENCH_CODES[code]["id"], "num": num}
@@ -425,16 +481,7 @@ async def french_article(
         raise HTTPException(404, "Article introuvable sur Légifrance.")
     article = payload.get("article") or {}
 
-    decisions: list[dict] = []
-    try:
-        citing = await _piste_get(JUDILIBRE_BASE, "/search", {
-            "query": citing_query(code, num), "operator": "exact",
-            "sort": "scorepub", "order": "desc", "page_size": 8,
-        })
-        decisions = [d for d in (decision_source(i) for i in citing.get("results") or []) if d]
-        citing_total = citing.get("total") or len(decisions)
-    except HTTPException:
-        citing_total = None
+    decisions, citing_total = await _citing_decisions(code, num)
 
     return {
         **source,

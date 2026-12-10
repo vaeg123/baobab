@@ -111,6 +111,10 @@ def test_gather_verifies_every_article_on_legifrance(monkeypatch):
     monkeypatch.setattr(legal_fr, "_piste_post", fake_post)
     monkeypatch.setattr(legal_fr, "_piste_get", fake_get)
 
+    async def no_local(code, num):
+        return []
+    monkeypatch.setattr(legal_fr, "_local_versions", no_local)
+
     sources = asyncio.run(legal_fr.gather_french_sources(
         "Licenciement : faut-il une cause réelle et sérieuse ?", api_key="k", model="m"
     ))

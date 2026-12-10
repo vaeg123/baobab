@@ -1,0 +1,151 @@
+"""Import des articles de codes français (fonds LEGI de la DILA) dans la base BAOBAB.
+
+À lancer par l'administrateur : l'adresse de la base est lue dans le presse-papiers
+(copiée depuis Vercel, DATABASE_URL), jamais affichée ni enregistrée.
+
+    python scripts/import_fr_articles.py verifier
+        Lecture seule : taille de la base et des plus grosses tables.
+    python scripts/import_fr_articles.py importer FICHIER.jsonl.gz
+        Crée la table legal_fr_articles si besoin (migration 022) puis insère ou met
+        à jour les articles. Peut être relancé sans créer de doublons.
+"""
+
+import asyncio
+import getpass
+import gzip
+import json
+import sys
+from datetime import date
+from pathlib import Path
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+
+import asyncpg
+
+ROOT = Path(__file__).resolve().parents[1]
+MIGRATION = ROOT / "baobab" / "db" / "migrations" / "022_french_code_articles.sql"
+COLUMNS = ["legiarti_id", "code_key", "legitext_id", "num", "status", "valid_from", "valid_until",
+           "section_path", "content", "nota", "modified_by", "content_sha256", "source_archive"]
+BATCH = 2000
+
+
+def normalize(url: str) -> str:
+    url = url.strip().replace("postgresql+asyncpg://", "postgresql://")
+    if url.startswith("postgres://"):
+        url = "postgresql://" + url[len("postgres://"):]
+    parts = urlsplit(url)
+    query = [(k, v) for k, v in parse_qsl(parts.query, keep_blank_values=True) if k != "channel_binding"]
+    return urlunsplit((parts.scheme, parts.netloc, parts.path, urlencode(query), parts.fragment))
+
+
+def read_clipboard() -> str:
+    """Lit le presse-papiers puis le vide, pour ne pas y laisser l'adresse de la base."""
+    try:
+        import tkinter
+        root = tkinter.Tk()
+        root.withdraw()
+        try:
+            value = root.clipboard_get()
+        except tkinter.TclError:
+            value = ""
+        root.clipboard_clear()
+        root.update()
+        root.destroy()
+        return value or ""
+    except Exception:
+        return ""
+
+
+async def connect() -> asyncpg.Connection:
+    print("1. Sur Vercel (projet baobab, Settings > Environment Variables), copiez la valeur de DATABASE_URL.")
+    input("2. Revenez ici et appuyez sur Entrée (inutile de coller) : ")
+    url = read_clipboard()
+    if not url.strip().startswith(("postgres://", "postgresql://", "postgresql+asyncpg://")):
+        print("\nLe presse-papiers ne contient pas une adresse de base PostgreSQL.")
+        url = getpass.getpass("Collez-la par clic droit puis Entrée (rien ne s'affiche) : ")
+    if not url.strip():
+        sys.exit("Aucune adresse saisie. Arrêt.")
+    try:
+        return await asyncpg.connect(normalize(url), statement_cache_size=0, timeout=20)
+    except Exception as exc:  # message sans l'adresse
+        sys.exit(f"Connexion impossible ({exc.__class__.__name__}). Vérifiez la valeur copiée.")
+
+
+async def report(conn: asyncpg.Connection) -> None:
+    size = await conn.fetchval("SELECT pg_size_pretty(pg_database_size(current_database()))")
+    print(f"\nTaille de la base : {size}")
+    rows = await conn.fetch("""
+        SELECT c.relname AS table_name, pg_size_pretty(pg_total_relation_size(c.oid)) AS total,
+               c.reltuples::bigint AS lignes
+        FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+        WHERE c.relkind = 'r' AND n.nspname = 'public'
+        ORDER BY pg_total_relation_size(c.oid) DESC LIMIT 12""")
+    for row in rows:
+        print(f"  {row['table_name']:<40} {row['total']:>10}  ~{max(row['lignes'], 0):,} lignes")
+
+
+def read_rows(path: Path):
+    with gzip.open(path, "rt", encoding="utf-8") as handle:
+        for line in handle:
+            row = json.loads(line)
+            for key in ("valid_from", "valid_until"):
+                row[key] = date.fromisoformat(row[key]) if row.get(key) else None
+            row["modified_by"] = json.dumps(row.get("modified_by") or [], ensure_ascii=False)
+            yield tuple(row.get(column) for column in COLUMNS)
+
+
+async def import_file(conn: asyncpg.Connection, path: Path) -> None:
+    await report(conn)
+    total = sum(1 for _ in gzip.open(path, "rt", encoding="utf-8"))
+    print(f"\nFichier : {path.name}, {total:,} versions d'articles.")
+    answer = input("Créer la table si besoin et importer ? Tapez oui pour confirmer : ").strip().lower()
+    if answer not in {"oui", "o"}:
+        sys.exit("Import annulé, rien n'a été modifié.")
+    async with conn.transaction():
+        await conn.execute(MIGRATION.read_text(encoding="utf-8"))
+    done = 0
+    batch: list[tuple] = []
+    rows = read_rows(path)
+    while True:
+        batch = [row for _, row in zip(range(BATCH), rows)]
+        if not batch:
+            break
+        async with conn.transaction():
+            await conn.execute("CREATE TEMP TABLE IF NOT EXISTS fr_import (LIKE legal_fr_articles INCLUDING DEFAULTS) ON COMMIT DELETE ROWS")
+            await conn.copy_records_to_table("fr_import", records=batch, columns=COLUMNS)
+            await conn.execute(f"""
+                INSERT INTO legal_fr_articles ({", ".join(COLUMNS)})
+                SELECT {", ".join(COLUMNS)} FROM fr_import
+                ON CONFLICT (legiarti_id) DO UPDATE SET
+                    {", ".join(f"{c} = EXCLUDED.{c}" for c in COLUMNS[1:])}, imported_at = NOW()
+                WHERE legal_fr_articles.content_sha256 IS DISTINCT FROM EXCLUDED.content_sha256
+                   OR legal_fr_articles.status IS DISTINCT FROM EXCLUDED.status
+                   OR legal_fr_articles.valid_until IS DISTINCT FROM EXCLUDED.valid_until
+                   OR legal_fr_articles.section_path IS DISTINCT FROM EXCLUDED.section_path
+                   OR legal_fr_articles.modified_by IS DISTINCT FROM EXCLUDED.modified_by""")
+        done += len(batch)
+        print(f"  {done:,} / {total:,}", flush=True)
+    counts = await conn.fetch("SELECT code_key, count(*) AS n, count(*) FILTER (WHERE status = 'VIGUEUR') AS v FROM legal_fr_articles GROUP BY 1 ORDER BY 1")
+    print("\nImport terminé :")
+    for row in counts:
+        print(f"  {row['code_key']:<12} {row['n']:,} versions, dont {row['v']:,} en vigueur")
+    await report(conn)
+
+
+async def main() -> None:
+    if len(sys.argv) < 2 or sys.argv[1] not in {"verifier", "importer"}:
+        sys.exit(__doc__)
+    if sys.argv[1] == "importer" and (len(sys.argv) < 3 or not Path(sys.argv[2]).is_file()):
+        sys.exit("Indiquez le fichier .jsonl.gz produit par extract_dila_legi.py.")
+    print("=== BAOBAB — articles de codes français (DILA) ===\n")
+    conn = await connect()
+    try:
+        if sys.argv[1] == "verifier":
+            await report(conn)
+        else:
+            await import_file(conn, Path(sys.argv[2]))
+    finally:
+        await conn.close()
+
+
+if __name__ == "__main__":
+    asyncio.run(main())

@@ -10,7 +10,8 @@ from __future__ import annotations
 
 import html
 import re
-from datetime import UTC, datetime
+import json
+from datetime import UTC, date, datetime
 
 # Identifiants Légifrance (LEGITEXT) des codes, vérifiés sur l'API le 2026-12-09.
 FRENCH_CODES: dict[str, dict[str, str]] = {
@@ -352,3 +353,75 @@ def citing_query(code_key: str, num: str) -> str:
     """Formule exacte utilisée par la Cour de cassation : « article L. 1234-9 du code du travail »."""
     pretty = re.sub(r"^([LRD])(\d)", r"\1. \2", num)
     return f"article {pretty} du {FRENCH_CODES[code_key]['titre'].lower()}"
+
+
+# ─── Base locale (fonds LEGI de la DILA, table legal_fr_articles) ─────────────
+
+def _iso(value) -> str | None:
+    return value.isoformat() if hasattr(value, "isoformat") else (value or None)
+
+
+def pick_version(rows: list[dict], as_of: date | None = None) -> dict | None:
+    """Version applicable à une date (ou la version en vigueur, à défaut la plus récente)."""
+    if not rows:
+        return None
+    if as_of:
+        for row in rows:
+            start, end = row.get("valid_from"), row.get("valid_until")
+            if (start is None or start <= as_of) and (end is None or as_of < end):
+                return row
+        return None
+    in_force = [row for row in rows if row.get("status") == "VIGUEUR"]
+    return (in_force or sorted(rows, key=lambda r: r.get("valid_from") or date.min, reverse=True))[0]
+
+
+def local_article_source(code_key: str, row: dict) -> dict:
+    """Ligne de legal_fr_articles mise au format des sources officielles."""
+    code = FRENCH_CODES[code_key]
+    return {
+        "source": "legifrance",
+        "ref": f"{code['titre']}, art. {row['num']}",
+        "code": code["titre"],
+        "num": row["num"],
+        "status": _STATUS_LABELS.get(row.get("status") or "", (row.get("status") or "").lower()),
+        "valid_from": _iso(row.get("valid_from")),
+        "valid_until": _iso(row.get("valid_until")),
+        "text": row["content"],
+        "url": legifrance_url(row["legiarti_id"]),
+        "legifrance_id": row["legiarti_id"],
+        "origin": "dila",
+    }
+
+
+def local_article_sheet(code_key: str, rows: list[dict], as_of: date | None = None) -> dict | None:
+    """Fiche article construite depuis la base locale : version choisie, historique, textes modificateurs."""
+    current = pick_version(rows, as_of)
+    if not current:
+        return None
+    ordered = sorted(rows, key=lambda r: r.get("valid_from") or date.min, reverse=True)
+    modifications: list[dict] = []
+    for row in ordered:
+        links = row.get("modified_by") or []
+        if isinstance(links, str):
+            links = json.loads(links)
+        for link in links:
+            entry = {"title": link.get("title"), "type": link.get("type"), "date": link.get("date"),
+                     "url": legifrance_url(link.get("text_id"))}
+            if entry not in modifications:
+                modifications.append(entry)
+    return {
+        **local_article_source(code_key, current),
+        "section": current.get("section_path"),
+        "nota": current.get("nota"),
+        "as_of": _iso(as_of),
+        "versions": [{
+            "id": row["legiarti_id"],
+            "status": _STATUS_LABELS.get(row.get("status") or "", (row.get("status") or "").lower()),
+            "valid_from": _iso(row.get("valid_from")),
+            "valid_until": _iso(row.get("valid_until")),
+            "version": None,
+            "url": legifrance_url(row["legiarti_id"]),
+            "text": row["content"],
+        } for row in ordered],
+        "modifications": modifications,
+    }

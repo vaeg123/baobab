@@ -98,7 +98,10 @@ def test_citing_query_uses_court_wording():
 def client(monkeypatch):
     async def allow(token, service):
         return {}
+    async def no_local(code, num):
+        return []
     monkeypatch.setattr(legal_fr, "require_workspace_service", allow)
+    monkeypatch.setattr(legal_fr, "_local_versions", no_local)
     return TestClient(app)
 
 
@@ -165,3 +168,64 @@ def test_jorf_results_are_one_per_text_without_internal_status():
     assert results[0]["kind"] == "texte" and results[0]["status"] is None
     assert results[0]["url"] == "https://www.legifrance.gouv.fr/jorf/id/JORFTEXT000047294700"
     assert "jours de télétravail" in results[0]["text"]
+
+
+# ─── Base locale (fonds LEGI de la DILA) ──────────────────────────────────────
+from datetime import date  # noqa: E402
+
+from baobab.core.french_law import local_article_sheet, pick_version  # noqa: E402
+
+LOCAL_ROWS = [
+    {"legiarti_id": "LEGIARTI000035644154", "num": "L1234-9", "status": "VIGUEUR",
+     "valid_from": date(2017, 9, 24), "valid_until": None, "section_path": "Partie législative > Livre II",
+     "content": "… 8 mois d'ancienneté …", "nota": None,
+     "modified_by": '[{"type": "modifie", "text_id": "JORFTEXT000035607388", "title": "Ordonnance n°2017-1387 du 22 septembre 2017 - art. 39", "date": "2017-09-22"}]'},
+    {"legiarti_id": "LEGIARTI000019071120", "num": "L1234-9", "status": "MODIFIE",
+     "valid_from": date(2008, 6, 27), "valid_until": date(2017, 9, 24), "section_path": "Partie législative > Livre II",
+     "content": "… une année d'ancienneté …", "nota": None, "modified_by": []},
+]
+
+
+def test_pick_version_by_date():
+    assert pick_version(LOCAL_ROWS)["legiarti_id"] == "LEGIARTI000035644154"
+    assert pick_version(LOCAL_ROWS, date(2015, 1, 1))["legiarti_id"] == "LEGIARTI000019071120"
+    assert pick_version(LOCAL_ROWS, date(2017, 9, 24))["legiarti_id"] == "LEGIARTI000035644154"
+    assert pick_version(LOCAL_ROWS, date(2000, 1, 1)) is None
+
+
+def test_local_sheet_at_a_date():
+    sheet = local_article_sheet("travail", LOCAL_ROWS, date(2015, 1, 1))
+    assert sheet["text"] == "… une année d'ancienneté …" and sheet["status"] == "modifié"
+    assert sheet["as_of"] == "2015-01-01" and sheet["origin"] == "dila"
+    assert [v["valid_from"] for v in sheet["versions"]] == ["2017-09-24", "2008-06-27"]
+    assert sheet["modifications"][0]["url"].endswith("JORFTEXT000035607388")
+
+
+def test_article_route_prefers_local_base(client, monkeypatch):
+    async def local(code, num):
+        return LOCAL_ROWS
+    async def no_piste_post(*args, **kwargs):
+        raise AssertionError("Légifrance ne doit pas être appelé")
+    async def fake_get(base, path, params=None):
+        return {"total": 57, "results": [DECISION]}
+    monkeypatch.setattr(legal_fr, "_local_versions", local)
+    monkeypatch.setattr(legal_fr, "_piste_post", no_piste_post)
+    monkeypatch.setattr(legal_fr, "_piste_get", fake_get)
+    r = client.get("/api/v1/legal-fr/article", params={"code": "travail", "num": "L1234-9", "date": "2015-01-01"})
+    assert r.status_code == 200
+    assert r.json()["text"] == "… une année d'ancienneté …" and r.json()["decisions_total"] == 57
+    assert client.get("/api/v1/legal-fr/article", params={"code": "travail", "num": "L1234-9", "date": "2000-01-01"}).status_code == 404
+    assert client.get("/api/v1/legal-fr/article", params={"code": "travail", "num": "L1234-9", "date": "hier"}).status_code == 422
+
+
+def test_analysis_uses_local_article_without_piste(monkeypatch):
+    import asyncio
+    async def local(code, num):
+        return LOCAL_ROWS
+    async def no_piste_post(*args, **kwargs):
+        raise AssertionError("Légifrance ne doit pas être appelé")
+    monkeypatch.setattr(legal_fr, "_local_versions", local)
+    monkeypatch.setattr(legal_fr, "_piste_post", no_piste_post)
+    source = asyncio.run(legal_fr._fetch_article({"code": "travail", "num": "L1234-9"}))
+    assert source["ref"] == "Code du travail, art. L1234-9" and source["status"] == "en vigueur"
+    assert source["legifrance_id"] == "LEGIARTI000035644154"

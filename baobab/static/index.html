@@ -9759,20 +9759,21 @@ function frDate(iso) {
   return `${d}/${m}/${y}`;
 }
 
-async function frOpenArticle(code, num) {
+async function frOpenArticle(code, num, asOf = '') {
   const box = document.getElementById('fr-article');
   box.style.display = 'block';
   box.innerHTML = '<div style="color:var(--sub);font-size:13px;padding:16px 0">Chargement de l’article depuis Légifrance…</div>';
   box.scrollIntoView({ behavior: 'smooth', block: 'start' });
   try {
-    const r = await fetch(`/api/v1/legal-fr/article?code=${encodeURIComponent(code)}&num=${encodeURIComponent(num)}`, { headers: { 'X-User-Token': state.token || '' } });
+    const qs = `code=${encodeURIComponent(code)}&num=${encodeURIComponent(num)}` + (asOf ? `&date=${encodeURIComponent(asOf)}` : '');
+    const r = await fetch(`/api/v1/legal-fr/article?${qs}`, { headers: { 'X-User-Token': state.token || '' } });
     if (!r.ok) { box.innerHTML = `<div style="color:var(--red);font-size:13px">${frErrorMessage(r.status)}</div>`; return; }
     const a = await r.json();
     const versions = (a.versions || []).map(v => `
       <li style="margin:4px 0">
-        <a href="#" onclick="frShowVersion('${escHtml(v.id)}', this);return false" style="color:var(--text)">Version ${escHtml(v.version || '')}</a>
+        <a href="#" onclick="frShowVersion('${escHtml(v.id)}', this);return false" style="color:var(--text)">${v.version ? 'Version ' + escHtml(v.version) : 'Version'}</a>
         — du ${frDate(v.valid_from) || '?'}${v.valid_until ? ` au ${frDate(v.valid_until)}` : ' à aujourd’hui'} ${frStatusBadge(v.status)}
-        <div class="fr-version-text" style="display:none;margin:6px 0 10px;font-size:13px;color:var(--sub);line-height:1.6;white-space:pre-wrap"></div>
+        <div class="fr-version-text" ${v.text ? 'data-loaded="1"' : ''} style="display:none;margin:6px 0 10px;font-size:13px;color:var(--sub);line-height:1.6;white-space:pre-wrap">${v.text ? escHtml(v.text) : ''}</div>
       </li>`).join('');
     const modifs = (a.modifications || []).map(m => `
       <li style="margin:4px 0">${m.url ? `<a href="${escHtml(m.url)}" target="_blank" rel="noopener" style="color:var(--gold)">${escHtml(m.title)}</a>` : escHtml(m.title)}
@@ -9787,7 +9788,14 @@ async function frOpenArticle(code, num) {
             <button onclick="document.getElementById('fr-article').style.display='none'" style="font-size:12px;background:none;border:1px solid var(--border);color:var(--sub);border-radius:6px;padding:3px 8px;cursor:pointer">Fermer</button></div>
         </div>
         ${a.section ? `<div style="font-size:12px;color:var(--sub);margin-top:4px">${escHtml(a.section)}</div>` : ''}
-        <div style="font-size:12px;color:var(--sub);margin-top:4px">${a.valid_from ? `En vigueur depuis le ${frDate(a.valid_from)}` : ''}${a.valid_until ? ` — jusqu’au ${frDate(a.valid_until)}` : ''}</div>
+        <div style="font-size:12px;color:var(--sub);margin-top:4px">${a.as_of ? `Texte applicable au ${frDate(a.as_of)} — ` : ''}${a.valid_from ? `Version du ${frDate(a.valid_from)}` : ''}${a.valid_until ? ` au ${frDate(a.valid_until)}` : (a.valid_from ? ' à aujourd’hui' : '')}</div>
+        ${a.origin === 'dila' ? `<div style="display:flex;gap:8px;align-items:center;margin-top:10px;font-size:12px;color:var(--sub);flex-wrap:wrap">
+          <label for="fr-asof">Texte applicable au</label>
+          <input type="date" id="fr-asof" value="${escHtml(a.as_of || '')}" style="padding:4px 8px;background:var(--surface);border:1px solid var(--border);border-radius:6px;color:var(--text);font-size:12px">
+          <button onclick="frOpenArticle('${code}','${escHtml(num)}',document.getElementById('fr-asof').value)" style="font-size:12px;padding:4px 10px;background:var(--gold);color:var(--bg);border:none;border-radius:6px;cursor:pointer">Afficher</button>
+          ${a.as_of ? `<button onclick="frOpenArticle('${code}','${escHtml(num)}')" style="font-size:12px;padding:4px 10px;background:none;border:1px solid var(--border);color:var(--sub);border-radius:6px;cursor:pointer">Version en vigueur</button>` : ''}
+        </div>` : ''}
+        ${a.nota ? `<div style="margin-top:10px;font-size:12px;color:var(--sub);border-left:3px solid var(--gold);padding-left:10px"><strong>Nota :</strong> ${escHtml(a.nota)}</div>` : ''}
         <p style="margin-top:12px;font-size:14px;color:var(--text);line-height:1.7;white-space:pre-wrap">${escHtml(a.text)}</p>
         ${versions ? `<div style="margin-top:16px;font-size:13px;font-weight:600;color:var(--text)">Versions (${(a.versions || []).length})</div><ul style="margin:6px 0 0 18px;font-size:13px;color:var(--sub)">${versions}</ul>` : ''}
         ${modifs ? `<div style="margin-top:14px;font-size:13px;font-weight:600;color:var(--text)">Textes modificateurs</div><ul style="margin:6px 0 0 18px;font-size:13px">${modifs}</ul>` : ''}
