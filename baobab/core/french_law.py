@@ -200,6 +200,7 @@ def decision_source(item: dict, locations: dict[str, str] | None = None) -> dict
         summary = _clean(" … ".join(highlights[:3]))
     return {
         "source": "judilibre",
+        "id": item["id"],
         "ref": ref,
         "date": date,
         "solution": item.get("solution"),

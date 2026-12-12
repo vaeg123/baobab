@@ -2687,6 +2687,26 @@
     .trajectory-limit { border-top: 1px solid var(--border); padding: 10px 16px; color: var(--sub); font-size: 10px; line-height: 1.5; }
     @media (max-width: 760px) { .trajectory-grid { grid-template-columns: 1fr; } .trajectory-col { border-right: 0; border-bottom: 1px solid var(--border); min-height: 0; } }
   </style>
+<style>
+  .fr-reader-text { font-family: Georgia, 'Times New Roman', serif; font-size: 15.5px; line-height: 1.8; color: var(--text);
+    white-space: pre-wrap; max-width: 82ch; margin: 0; }
+  .fr-reader-text mark { background: rgba(212,160,23,.28); color: inherit; }
+  .fr-chrono { list-style: none; margin: 10px 0 0; padding: 0 0 0 18px; border-left: 2px solid var(--border); }
+  .fr-chrono li { position: relative; margin: 0 0 12px; padding-left: 12px; font-size: 13px; color: var(--sub); }
+  .fr-chrono li::before { content: ''; position: absolute; left: -26px; top: 4px; width: 12px; height: 12px; border-radius: 50%;
+    background: var(--card); border: 2px solid var(--gold); }
+  .fr-chrono li.current::before { background: var(--gold); }
+  .fr-chrono li.current { color: var(--text); }
+  .fr-chrono .when { font-weight: 700; color: var(--text); margin-right: 6px; }
+  .fr-toc a { font-size: 12px; color: var(--gold); margin-right: 14px; text-decoration: none; }
+  @media print {
+    body.fr-printing * { visibility: hidden !important; }
+    body.fr-printing #fr-reader, body.fr-printing #fr-reader * { visibility: visible !important; }
+    body.fr-printing #fr-reader { position: absolute; left: 0; top: 0; width: 100%; }
+    body.fr-printing .fr-noprint { display: none !important; }
+    body.fr-printing .fr-reader-text { color: #000; max-width: none; }
+  }
+</style>
 </head>
 <body>
 
@@ -4871,6 +4891,7 @@
           <div style="color:var(--sub);font-size:13px;padding:20px 0;">Recherchez une notion, un article (ex. « L1234-9 ») ou une décision, dans toutes les juridictions : Cour de cassation, cours d’appel, tribunaux, Conseil d’État, Conseil constitutionnel… Les arrêts publiés au Bulletin apparaissent en premier.</div>
         </div>
         <div id="fr-article" style="display:none;margin-top:6px;"></div>
+        <div id="fr-reader" style="display:none;margin-top:6px;"></div>
 
         <!-- Pagination -->
         <div id="fr-pagination" style="display:none;display:flex;gap:10px;margin-top:18px;align-items:center;">
@@ -9747,6 +9768,8 @@ async function frSearch(resetPage = true) {
   frState.lastQuery = query;
   const box = document.getElementById('fr-results');
   document.getElementById('fr-article').style.display = 'none';
+  document.getElementById('fr-reader').style.display = 'none';
+  box.style.display = 'flex';
 
   if (frState.source === 'legifrance' && resetPage) {
     const ref = frArticleFromQuery(query);
@@ -9799,7 +9822,10 @@ function frDecisionCard(d) {
     <div style="background:var(--card);border:1px solid var(--border);border-radius:10px;padding:14px 16px;">
       <div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;align-items:baseline">
         <div style="font-size:14px;font-weight:600;color:var(--text)">⚖️ ${escHtml(d.ref || d.title || 'Décision')}</div>
-        ${d.url ? `<a href="${escHtml(d.url)}" target="_blank" rel="noopener" style="font-size:12px;color:var(--gold)">${escHtml(d.linkLabel || 'Lire la décision ↗')}</a>` : ''}
+        <div style="display:flex;gap:10px;align-items:center">
+          ${d.id ? `<button onclick="frOpenDecision('${escHtml(d.id)}','${d.source === 'judilibre' ? 'judilibre' : 'legifrance'}')" style="font-size:12px;padding:4px 10px;background:var(--gold);color:var(--bg);border:none;border-radius:6px;cursor:pointer">Lire dans Baobab</button>` : ''}
+          ${d.url ? `<a href="${escHtml(d.url)}" target="_blank" rel="noopener" style="font-size:12px;color:var(--gold)">${escHtml(d.linkLabel || 'Source ↗')}</a>` : ''}
+        </div>
       </div>
       ${tags ? `<div style="margin-top:4px">${tags}</div>` : ''}
       ${d.ecli ? `<div style="font-size:11px;color:var(--sub);margin-top:2px">${escHtml(d.ecli)}</div>` : ''}
@@ -9821,7 +9847,7 @@ function frRenderResults(data) {
 
   box.innerHTML = items.map(item => {
     if (item.kind === 'decision') return frDecisionCard(item);
-    if (item.kind === 'jurisprudence') return frDecisionCard({ ...item, ref: item.title, linkLabel: 'Lire sur Légifrance ↗', text: [item.date ? frDate(String(item.date).slice(0, 10)) : '', item.text].filter(Boolean).join(' — ') });
+    if (item.kind === 'jurisprudence') return frDecisionCard({ ...item, source: 'legifrance', ref: item.title, linkLabel: 'Légifrance ↗', text: [item.date ? frDate(String(item.date).slice(0, 10)) : '', item.text].filter(Boolean).join(' — ') });
     const canOpen = item.kind === 'article' && item.code && item.num;
     return `
     <div style="background:var(--card);border:1px solid var(--border);border-radius:10px;padding:14px 16px;">
@@ -9894,6 +9920,130 @@ async function frOpenArticle(code, num, asOf = '') {
         ${modifs ? `<div style="margin-top:14px;font-size:13px;font-weight:600;color:var(--text)">Textes modificateurs</div><ul style="margin:6px 0 0 18px;font-size:13px">${modifs}</ul>` : ''}
         <div style="margin-top:16px;font-size:13px;font-weight:600;color:var(--text)">Jurisprudence de la Cour de cassation citant l’article${a.decisions_total ? ` (${a.decisions_total})` : ''}</div>
         <div style="display:flex;flex-direction:column;gap:8px;margin-top:8px">${decisions || '<div style="font-size:13px;color:var(--sub)">Aucune décision trouvée citant cet article dans ces termes.</div>'}</div>
+      </div>`;
+  } catch(e) {
+    box.innerHTML = `<div style="color:var(--red);font-size:13px">Erreur : ${escHtml(e.message)}</div>`;
+  }
+}
+
+// ── Liseuse des décisions : lecture rapide, chronologie de l'affaire, texte ──
+let frReaderDoc = null;
+
+function frCloseReader() {
+  document.getElementById('fr-reader').style.display = 'none';
+  document.getElementById('fr-results').style.display = 'flex';
+  const pg = document.getElementById('fr-pagination');
+  if (document.getElementById('fr-results').children.length > 1) pg.style.display = 'flex';
+  document.getElementById('fr-results').scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
+function frLongDate(iso) {
+  if (!iso) return '';
+  const d = new Date(String(iso).slice(0, 10) + 'T12:00:00');
+  if (isNaN(d)) return iso;
+  const s = d.toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric' });
+  return s.replace(/^1 /, '1er ');
+}
+
+function frCopyRef() {
+  const d = frReaderDoc; if (!d) return;
+  const ref = [d.ref, d.solution, d.ecli].filter(Boolean).join(' — ');
+  navigator.clipboard?.writeText(ref).then(() => {
+    const b = document.getElementById('fr-copy-btn'); if (b) { b.textContent = 'Référence copiée ✓'; setTimeout(() => b.textContent = 'Copier la référence', 1800); }
+  });
+}
+
+function frPrintReader() {
+  document.body.classList.add('fr-printing');
+  window.print();
+  setTimeout(() => document.body.classList.remove('fr-printing'), 500);
+}
+
+function frChronoItem(e, source) {
+  const open = e.id && !e.current
+    ? ` <a href="#" onclick="frOpenDecision('${escHtml(e.id)}','${e.id.match(/^[0-9a-f]{24}$/) ? 'judilibre' : 'legifrance'}');return false" style="color:var(--gold);font-size:12px">Ouvrir</a>` : '';
+  const parts = [e.court, e.chamber && !String(e.court || '').includes(e.chamber) ? e.chamber : '', e.number ? 'n° ' + e.number : ''].filter(Boolean).join(', ');
+  return `<li class="${e.current ? 'current' : ''}">
+    <span class="when">${escHtml(e.date ? frLongDate(e.date) : 'date inconnue')}</span>
+    <span style="font-size:11px;padding:1px 7px;border-radius:20px;border:1px solid ${e.current ? 'var(--gold)' : 'var(--border)'};color:${e.current ? 'var(--gold)' : 'var(--sub)'}">${escHtml(e.role)}${e.ongoing ? ' — en cours' : ''}</span>
+    <div style="margin-top:3px">${escHtml(parts)}${e.solution ? ` — <em>${escHtml(e.solution)}</em>` : ''}${open}</div>
+  </li>`;
+}
+
+function frHighlight(text, query) {
+  let out = escHtml(text);
+  const words = (query || '').toLowerCase().split(/\s+/).filter(w => w.length > 3).slice(0, 6);
+  for (const w of words) {
+    const esc = w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    out = out.replace(new RegExp(`(${esc})`, 'gi'), '<mark>$1</mark>');
+  }
+  return out;
+}
+
+async function frOpenDecision(id, source = 'judilibre') {
+  const box = document.getElementById('fr-reader');
+  document.getElementById('fr-results').style.display = 'none';
+  document.getElementById('fr-pagination').style.display = 'none';
+  document.getElementById('fr-article').style.display = 'none';
+  box.style.display = 'block';
+  box.innerHTML = '<div style="color:var(--sub);font-size:13px;padding:16px 0">Chargement de la décision et de la chronologie de l’affaire…</div>';
+  box.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  try {
+    const r = await fetch(`/api/v1/legal-fr/decision?id=${encodeURIComponent(id)}&source=${encodeURIComponent(source)}`, { headers: { 'X-User-Token': state.token || '' } });
+    if (!r.ok) { box.innerHTML = `<button class="fr-noprint" onclick="frCloseReader()" style="font-size:12px;margin-bottom:10px;background:none;border:1px solid var(--border);color:var(--sub);border-radius:6px;padding:4px 10px;cursor:pointer">← Retour aux résultats</button><div style="color:var(--red);font-size:13px">${frErrorMessage(r.status)}</div>`; return; }
+    const d = await r.json();
+    frReaderDoc = d;
+    const chrono = d.chronology || [];
+    const attacked = chrono.find(e => /attaquée/.test(e.role));
+    const quick = [d.ref, d.solution, ...(d.publication || []), d.particular_interest ? 'Intérêt particulier' : '',
+      attacked ? `sur recours contre ${[attacked.court, attacked.date ? frLongDate(attacked.date) : '', attacked.number ? 'n° ' + attacked.number : ''].filter(Boolean).join(', ')}` : ''].filter(Boolean).join(' — ');
+    const followups = (d.followups || []);
+    const summaries = (d.summaries || []).map(s => `
+      <div style="margin-top:8px">${(s.titles || []).length ? `<div style="font-size:12px;font-weight:600;color:var(--gold);text-transform:uppercase;letter-spacing:.03em">${escHtml(s.titles.join(' — '))}</div>` : ''}
+      ${s.summary ? `<div style="font-size:14px;color:var(--text);line-height:1.7;margin-top:3px">${escHtml(s.summary)}</div>` : ''}</div>`).join('');
+    const visas = (d.visas || []).map(v => `<li style="margin:4px 0">${escHtml(v.text)}
+      ${(v.articles || []).filter(a => a.code).map(a => `<button onclick="frOpenArticle('${escHtml(a.code)}','${escHtml(a.num)}')" style="font-size:11px;margin-left:6px;padding:2px 8px;background:none;border:1px solid var(--gold);color:var(--gold);border-radius:6px;cursor:pointer">Fiche art. ${escHtml(a.num)}</button>`).join('')}</li>`).join('');
+    const files = (d.files || []).map(f => `<a href="${escHtml(f.url)}" target="_blank" rel="noopener" style="font-size:12px;color:var(--gold);margin-right:14px">${escHtml(f.name)}${f.size ? ` (${escHtml(f.size)})` : ''} ↗</a>`).join('');
+    const sections = d.sections || [];
+    const toc = sections.length > 1 ? `<div class="fr-toc fr-noprint" style="margin:14px 0 4px">${sections.map(s => `<a href="#" onclick="document.getElementById('fr-sec-${escHtml(s.key)}').scrollIntoView({behavior:'smooth'});return false">${escHtml(s.label)}</a>`).join('')}</div>` : '';
+    const body = sections.map(s => `
+      <section id="fr-sec-${escHtml(s.key)}" style="margin-top:18px">
+        ${sections.length > 1 ? `<div style="font-size:12px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--gold);margin-bottom:6px">${escHtml(s.label)}</div>` : ''}
+        <p class="fr-reader-text">${frHighlight(s.text, frState.lastQuery)}</p>
+      </section>`).join('');
+    const related = (d.related || []).map(e => frChronoItem({ ...e, role: 'Rapprochement' })).join('');
+    box.innerHTML = `
+      <div style="background:var(--card);border:1px solid var(--gold);border-radius:12px;padding:18px 22px;">
+        <div class="fr-noprint" style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:12px">
+          <button onclick="frCloseReader()" style="font-size:12px;background:none;border:1px solid var(--border);color:var(--sub);border-radius:6px;padding:4px 10px;cursor:pointer">← Retour aux résultats</button>
+          <button id="fr-copy-btn" onclick="frCopyRef()" style="font-size:12px;background:none;border:1px solid var(--border);color:var(--sub);border-radius:6px;padding:4px 10px;cursor:pointer">Copier la référence</button>
+          <button onclick="frPrintReader()" style="font-size:12px;background:none;border:1px solid var(--border);color:var(--sub);border-radius:6px;padding:4px 10px;cursor:pointer">Imprimer / PDF</button>
+          ${d.url ? `<a href="${escHtml(d.url)}" target="_blank" rel="noopener" style="font-size:12px;color:var(--gold);margin-left:auto">Source officielle ↗</a>` : ''}
+        </div>
+        <div style="font-size:19px;font-weight:700;color:var(--text)">⚖️ ${escHtml(d.ref)}</div>
+        <div style="font-size:12px;color:var(--sub);margin-top:4px">${[d.court, d.chamber, d.formation ? 'formation ' + d.formation : '', d.ecli].filter(Boolean).map(escHtml).join(' · ')}</div>
+        ${d.partial ? '<div style="font-size:12px;color:var(--red);margin-top:4px">Décision publiée par extraits.</div>' : ''}
+
+        <div style="margin-top:14px;padding:12px 14px;border-left:3px solid var(--gold);background:var(--surface);border-radius:6px">
+          <div style="font-size:11px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--gold)">Lecture rapide</div>
+          <div style="font-size:14px;color:var(--text);margin-top:4px;line-height:1.6">${escHtml(quick)}</div>
+        </div>
+
+        <div style="margin-top:18px;font-size:13px;font-weight:700;color:var(--text)">Chronologie de l’affaire</div>
+        <ol class="fr-chrono">${chrono.map(e => frChronoItem(e)).join('')}</ol>
+        ${followups.length ? `<div style="margin-top:6px;font-size:13px;font-weight:700;color:var(--text)">Suites retrouvées par citation <span style="font-weight:400;color:var(--sub);font-size:12px">— décisions postérieures qui mentionnent celle-ci : à vérifier</span></div>
+          <ol class="fr-chrono">${followups.map(e => frChronoItem(e)).join('')}</ol>` : ''}
+        ${!followups.length && d.source === 'judilibre' ? '<div style="font-size:12px;color:var(--sub);margin-top:2px">Aucune décision postérieure citant celle-ci n’a été trouvée dans Judilibre.</div>' : ''}
+
+        ${summaries ? `<div style="margin-top:18px;font-size:13px;font-weight:700;color:var(--text)">Sommaire</div>${summaries}` : ''}
+        ${visas ? `<div style="margin-top:18px;font-size:13px;font-weight:700;color:var(--text)">Textes appliqués</div><ul style="margin:6px 0 0 18px;font-size:13px;color:var(--sub)">${visas}</ul>` : ''}
+        ${d.cited_case_law ? `<div style="margin-top:18px;font-size:13px;font-weight:700;color:var(--text)">Jurisprudence citée</div><div style="font-size:13px;color:var(--sub);white-space:pre-wrap;margin-top:4px">${escHtml(d.cited_case_law)}</div>` : ''}
+        ${files ? `<div style="margin-top:18px;font-size:13px;font-weight:700;color:var(--text)">Documents associés</div><div style="margin-top:6px">${files}</div>` : ''}
+        ${related ? `<div style="margin-top:18px;font-size:13px;font-weight:700;color:var(--text)">Décisions rapprochées</div><ol class="fr-chrono">${related}</ol>` : ''}
+
+        <div style="margin-top:22px;font-size:13px;font-weight:700;color:var(--text)">Texte de la décision</div>
+        ${toc}
+        ${body || '<div style="font-size:13px;color:var(--sub)">Texte indisponible.</div>'}
       </div>`;
   } catch(e) {
     box.innerHTML = `<div style="color:var(--red);font-size:13px">Erreur : ${escHtml(e.message)}</div>`;

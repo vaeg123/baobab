@@ -42,6 +42,7 @@ from baobab.core.french_law import (
     legifrance_search_body,
     normalize_suggested_refs,
 )
+from baobab.core.french_decisions import followup_queries, judilibre_sheet, legifrance_decision_sheet
 from baobab.core.french_law import _clean as _clean_text
 from baobab.core.french_law import local_article_sheet, local_article_source, pick_version
 
@@ -601,6 +602,83 @@ async def french_article(
         "decisions": decisions,
         "decisions_total": citing_total,
     }
+
+
+# ─── Liseuse des décisions : texte, chronologie de l'affaire, suites ─────────
+
+_JUDILIBRE_ID = re.compile(r"^[0-9a-f]{24}$")
+_LEGIFRANCE_DECISION_ID = re.compile(r"^(JURITEXT|CETATEXT|CONSTEXT|JUFITEXT|CNILTEXT)\d{12}$")
+
+
+async def _followups(sheet: dict) -> list[dict]:
+    """Décisions postérieures qui citent celle-ci (pourvoi, appel, renvoi), retrouvées par
+    recherche exacte : à vérifier par l'avocat, signalées comme telles."""
+    queries = followup_queries(sheet)
+    if not queries:
+        return []
+
+    async def run(q: dict) -> list[dict]:
+        try:
+            payload = await _piste_get(JUDILIBRE_BASE, "/search", {
+                "query": q["query"], "operator": "exact", "jurisdiction": q["jurisdiction"],
+                "sort": "date", "order": "asc", "page_size": 5,
+                "date_start": sheet.get("date"),
+            })
+        except Exception:
+            return []
+        names = _location_names(_JURISDICTIONS_CACHE["data"])
+        found = []
+        for item in payload.get("results") or []:
+            d = decision_source(item, names)
+            if not d or item.get("id") == sheet.get("id"):
+                continue
+            found.append({"date": d["date"], "court": d["ref"], "chamber": None, "number": None,
+                          "solution": d.get("solution"), "role": q["role"], "id": item.get("id"),
+                          "ongoing": False, "by_citation": True})
+        return found
+
+    seen: set[str] = set()
+    events: list[dict] = []
+    for batch in await asyncio.gather(*[run(q) for q in queries]):
+        for event in batch:
+            if event["id"] not in seen:
+                seen.add(event["id"])
+                events.append(event)
+    return sorted(events, key=lambda e: e.get("date") or "")
+
+
+@router.get("/legal-fr/decision")
+async def french_decision(
+    id: str = Query(...),
+    source: str = Query("judilibre"),
+    x_user_token: str | None = Header(default=None),
+):
+    """Fiche de lecture d'une décision : texte découpé, chronologie de l'affaire,
+    visas, sommaires, documents associés et suites retrouvées par citation."""
+    await require_workspace_service(x_user_token, "legal_fr")
+    if source == "legifrance":
+        if not _LEGIFRANCE_DECISION_ID.match(id):
+            raise HTTPException(422, "Identifiant Légifrance invalide.")
+        resource = "cnil" if id.startswith("CNIL") else "juri"
+        sheet = legifrance_decision_sheet(await _piste_post(LEGIFRANCE_BASE, f"/consult/{resource}", {"textId": id}))
+        if not sheet:
+            raise HTTPException(404, "Décision introuvable sur Légifrance.")
+        sheet["followups"] = []
+        return sheet
+    if not _JUDILIBRE_ID.match(id):
+        raise HTTPException(422, "Identifiant Judilibre invalide.")
+    decision = await _piste_get(JUDILIBRE_BASE, "/decision", {"id": id})
+    if not isinstance(decision, dict) or not decision.get("id"):
+        raise HTTPException(404, "Décision introuvable sur Judilibre.")
+    catalogue = _JURISDICTIONS_CACHE["data"]
+    if not catalogue and decision.get("jurisdiction") != "cc":
+        try:
+            catalogue = await _judilibre_catalogue()
+        except Exception:
+            catalogue = None
+    sheet = judilibre_sheet(decision, _location_names(catalogue))
+    sheet["followups"] = await _followups(sheet)
+    return sheet
 
 
 @router.get("/legal-fr/article-version")
