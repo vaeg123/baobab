@@ -19,6 +19,7 @@ from datetime import UTC, datetime
 
 from baobab.core.french_law import (
     FRENCH_CODES,
+    plausible_date,
     _CHAMBERS,
     _JURISDICTIONS,
     _code_from_text,
@@ -236,6 +237,7 @@ def _sections_from_zones(text: str, zones: dict | None) -> list[dict]:
 
 def judilibre_sheet(decision: dict, locations: dict[str, str] | None = None) -> dict:
     """Réponse Judilibre `/decision` → fiche de lecture."""
+    decision = {**decision, "decision_date": plausible_date(decision.get("decision_date"))}
     code = decision.get("jurisdiction") or ""
     place = location_label(decision.get("location"), locations) if code != "cc" else ""
     court_full = (locations or {}).get(decision.get("location") or "") or (

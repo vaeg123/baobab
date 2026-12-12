@@ -181,7 +181,7 @@ def test_decision_route_judilibre_with_followups(client, monkeypatch):
         if path == "/decision":
             return CASS
         return {"results": [{"id": "7000a1b2c3d4e5f607182930", "jurisdiction": "ca", "location": "ca_paris",
-                             "number": "27/00001", "decision_date": "2028-03-01",
+                             "number": "27/00001", "decision_date": "2027-03-01",
                              "highlights": {"text": ["Vu l'arrêt de cassation (pourvoi n° <em>22-21.058</em>)"]}},
                             {"id": "7000a1b2c3d4e5f607182931", "jurisdiction": "cc", "number": "27-10.000",
                              "decision_date": "2028-05-01", "highlights": {"text": ["sans rapport"]}},
@@ -193,7 +193,7 @@ def test_decision_route_judilibre_with_followups(client, monkeypatch):
     d = r.json()
     assert d["ref"] == "Cass. 3e civ., 10 décembre 2026, n° 22-21.058"
     # ni la décision elle-même, ni un résultat qui ne cite pas le pourvoi
-    assert [f["court"] for f in d["followups"]] == ["CA Paris, 2028-03-01, n° 27/00001"]
+    assert [f["court"] for f in d["followups"]] == ["CA Paris, 2027-03-01, n° 27/00001"]
     search = [p for path, p in calls if path == "/search"][0]
     assert "operator" not in search and search["query"] == '"22-21.058"' and search["jurisdiction"] == ["ca", "cc"]
     assert search["date_start"] == "2026-12-11"
@@ -235,3 +235,34 @@ def test_decision_route_confirms_followups_of_a_court_of_appeal(client, monkeypa
     d = client.get("/api/v1/legal-fr/decision", params={"id": CA["id"]}).json()
     assert [f["id"] for f in d["followups"]] == ["7000a1b2c3d4e5f607182931"]
     assert d["followups"][0]["verified"] is True and d["followups"][0]["role"] == "Pourvoi en cassation"
+
+
+def test_aberrant_dates_are_hidden():
+    from baobab.core.french_law import decision_source, plausible_date
+    assert plausible_date("0201-02-24") is None and plausible_date("1860-08-01") == "1860-08-01"
+    assert plausible_date("2026-12-10") == "2026-12-10" and plausible_date(None) is None
+    assert decision_source({"id": "x", "jurisdiction": "cc", "number": "1", "decision_date": "0201-02-24"})["date"] == ""
+    assert judilibre_sheet({**CASS, "decision_date": "0201-02-24"})["date"] is None
+
+
+def test_opened_documents_are_cached_in_memory(client, monkeypatch):
+    legal_fr._DOC_CACHE.clear()
+    calls = []
+    async def fake_get(base, path, params=None):
+        calls.append(path)
+        return CASS if path == "/decision" else {"results": []}
+    monkeypatch.setattr(legal_fr, "_piste_get", fake_get)
+    first = client.get("/api/v1/legal-fr/decision", params={"id": CASS["id"]}).json()
+    n = len(calls)
+    again = client.get("/api/v1/legal-fr/decision", params={"id": CASS["id"]}).json()
+    assert len(calls) == n and again == first  # rouvert sans appel à Judilibre
+    # le contrôle d'accès reste fait à chaque ouverture
+    async def deny(token, service):
+        raise legal_fr.HTTPException(401, "Connexion requise")
+    monkeypatch.setattr(legal_fr, "require_workspace_service", deny)
+    assert client.get("/api/v1/legal-fr/decision", params={"id": CASS["id"]}).status_code == 401
+    # limite de taille : les plus anciens sortent
+    for i in range(legal_fr._DOC_CACHE_MAX + 5):
+        legal_fr._doc_cache_put(("t", i), {})
+    assert len(legal_fr._DOC_CACHE) == legal_fr._DOC_CACHE_MAX and ("t", 0) not in legal_fr._DOC_CACHE
+    legal_fr._DOC_CACHE.clear()

@@ -191,9 +191,9 @@ def decision_source(item: dict, locations: dict[str, str] | None = None) -> dict
             jurisdiction = f"{jurisdiction} {place}"
     chamber = _CHAMBERS.get(item.get("chamber") or "", "") if code == "cc" else ""
     number = item.get("number") or ", ".join(item.get("numbers") or [])
-    date = item.get("decision_date") or ""
+    date = plausible_date(item.get("decision_date")) or ""
     label = " ".join(part for part in [jurisdiction, chamber] if part)
-    ref = f"{label}, {date}, n° {number}".strip(", ")
+    ref = ", ".join(part for part in [label, date, f"n° {number}" if number else ""] if part)
     summary = _clean(item.get("summary"))
     if not summary:
         highlights = (item.get("highlights") or {}).get("text") or []
@@ -312,6 +312,15 @@ def code_key_from_title(title: str | None) -> str | None:
         if (title or "").strip().lower() == code["titre"].lower():
             return key
     return None
+
+
+def plausible_date(iso: str | None) -> str | None:
+    """Date ISO crédible pour une décision ou un texte (Judilibre déclare par erreur
+    une décision du « 0201-02-24 ») ; None sinon."""
+    value = (iso or "")[:10]
+    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", value):
+        return None
+    return value if 1790 <= int(value[:4]) <= date.today().year + 1 else None
 
 
 _STATUS_LABELS = {"VIGUEUR": "en vigueur", "ABROGE": "abrogé", "MODIFIE": "modifié",

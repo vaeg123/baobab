@@ -14,6 +14,7 @@ Sécurité : les credentials PISTE restent côté serveur.
 
 import asyncio
 import datetime
+from collections import OrderedDict
 import os
 import re
 import time
@@ -32,6 +33,7 @@ from baobab.core.french_law import (
     JUDILIBRE_LOCATION_CONTEXTS,
     LEGIFRANCE_CASE_LAW_SCOPES,
     LEGIFRANCE_SCOPES,
+    plausible_date,
     article_modifications,
     article_source,
     article_versions,
@@ -442,8 +444,8 @@ async def _judilibre_catalogue() -> dict[str, Any]:
     # /stats ne compte que la Cour de cassation sans filtre : un appel par juridiction.
     stats = await asyncio.gather(*[safe("/stats", {"jurisdiction": p["key"]}) for p in pairs])
     counted = [((s or {}).get("results") or {}) for s in stats]
-    starts = [r["min_decision_date"] for r in counted if r.get("min_decision_date")]
-    ends = [r["max_decision_date"] for r in counted if r.get("max_decision_date")]
+    starts = [d for d in (plausible_date(r.get("min_decision_date")) for r in counted) if d]
+    ends = [d for d in (plausible_date(r.get("max_decision_date")) for r in counted) if d]
     totals = [r.get("total_decisions") for r in counted if r.get("total_decisions") is not None]
     data = {
         "judilibre": {
@@ -606,6 +608,32 @@ async def french_article(
     }
 
 
+# ─── Cache des documents ouverts dans les liseuses ───────────────────────────
+# Mémoire du serveur seulement (choix du 2026-12-12) : rien n'est écrit en base ;
+# une instance Vercel rouvre en un instant un document déjà lu dans les 24 h.
+
+_DOC_CACHE_TTL = 24 * 3600
+_DOC_CACHE_MAX = 120
+_DOC_CACHE: "OrderedDict[tuple, tuple[float, dict]]" = OrderedDict()
+
+
+def _doc_cache_get(key: tuple) -> dict | None:
+    hit = _DOC_CACHE.get(key)
+    if not hit or time.time() - hit[0] > _DOC_CACHE_TTL:
+        _DOC_CACHE.pop(key, None)
+        return None
+    _DOC_CACHE.move_to_end(key)
+    return hit[1]
+
+
+def _doc_cache_put(key: tuple, sheet: dict) -> dict:
+    _DOC_CACHE[key] = (time.time(), sheet)
+    _DOC_CACHE.move_to_end(key)
+    while len(_DOC_CACHE) > _DOC_CACHE_MAX:
+        _DOC_CACHE.popitem(last=False)
+    return sheet
+
+
 # ─── Liseuse des décisions : texte, chronologie de l'affaire, suites ─────────
 
 _JUDILIBRE_ID = re.compile(r"^[0-9a-f]{24}$")
@@ -674,6 +702,9 @@ async def french_decision(
     """Fiche de lecture d'une décision : texte découpé, chronologie de l'affaire,
     visas, sommaires, documents associés et suites retrouvées par citation."""
     await require_workspace_service(x_user_token, "legal_fr")
+    cached = _doc_cache_get(("decision", source, id))
+    if cached:
+        return cached
     if source == "legifrance":
         if not _LEGIFRANCE_DECISION_ID.match(id):
             raise HTTPException(422, "Identifiant Légifrance invalide.")
@@ -682,7 +713,7 @@ async def french_decision(
         if not sheet:
             raise HTTPException(404, "Décision introuvable sur Légifrance.")
         sheet["followups"] = []
-        return sheet
+        return _doc_cache_put(("decision", source, id), sheet)
     if not _JUDILIBRE_ID.match(id):
         raise HTTPException(422, "Identifiant Judilibre invalide.")
     decision = await _piste_get(JUDILIBRE_BASE, "/decision", {"id": id})
@@ -696,7 +727,7 @@ async def french_decision(
             catalogue = None
     sheet = judilibre_sheet(decision, _location_names(catalogue))
     sheet["followups"] = await _followups(sheet)
-    return sheet
+    return _doc_cache_put(("decision", source, id), sheet)
 
 
 # ─── Liseuse des lois et décrets : texte, chronologie, application ──────────
@@ -715,6 +746,9 @@ async def french_text(
     if not clean or len(id) > 40:
         raise HTTPException(422, "Identifiant de texte invalide.")
     today = datetime.date.today().isoformat()
+    cached = _doc_cache_get(("text", clean, today))
+    if cached:
+        return cached
     if clean.startswith("LEGITEXT"):
         if clean in {c["id"] for c in FRENCH_CODES.values()}:
             raise HTTPException(422, "Un code s'ouvre article par article (fiche de l'article).")
@@ -735,7 +769,7 @@ async def french_text(
     sheet = text_sheet(law, dossier, today=today)
     if not sheet:
         raise HTTPException(404, "Texte introuvable sur Légifrance.")
-    return sheet
+    return _doc_cache_put(("text", clean, today), sheet)
 
 
 @router.get("/legal-fr/article-version")

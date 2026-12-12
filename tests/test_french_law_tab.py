@@ -312,7 +312,8 @@ def test_jurisdictions_catalogue_reads_judilibre_and_lists_other_orders(client, 
     async def fake_get(base, path, params=None):
         calls.append((path, params.get("id"), params.get("context_value")))
         if path == "/stats":
-            n, start = {"cc": (7, "1860-08-01"), "ca": (3, "1997-01-02")}[params["jurisdiction"]]
+            # Judilibre déclare une décision du « 0201-02-24 » : date aberrante, écartée
+            n, start = {"cc": (7, "0201-02-24"), "ca": (3, "1997-01-02")}[params["jurisdiction"]]
             return {"results": {"total_decisions": n, "min_decision_date": start, "max_decision_date": "2026-12-10"}}
         if params.get("id") == "jurisdiction":
             return {"id": "jurisdiction", "result": {"cc": "Cour de cassation", "ca": "Cour d'appel"}}
@@ -326,7 +327,7 @@ def test_jurisdictions_catalogue_reads_judilibre_and_lists_other_orders(client, 
     assert d["judilibre"]["jurisdictions"] == [{"key": "cc", "label": "Cour de cassation", "count": 7},
                                                {"key": "ca", "label": "Cour d'appel", "count": 3}]
     assert [p["key"] for p in d["judilibre"]["locations"]["ca"]] == ["ca_paris", "ca_rennes"]
-    assert d["judilibre"]["total"] == 10 and d["judilibre"]["min_date"] == "1860-08-01"
+    assert d["judilibre"]["total"] == 10 and d["judilibre"]["min_date"] == "1997-01-02"
     assert {x["fond"] for x in d["legifrance"]} == {"CETAT", "CONSTIT", "JURI", "JUFI", "CNIL"}
     assert d["complete"] is True
     # Deuxième appel : servi par le cache, aucun appel PISTE.

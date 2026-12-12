@@ -4895,6 +4895,12 @@
           <span id="fr-juri-info" style="flex-basis:100%;font-size:11px;color:var(--sub)"></span>
         </div>
 
+        <!-- Historique des documents consultés (gardé dans ce navigateur seulement) -->
+        <div class="fr-noprint" style="margin:-4px 0 12px;display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+          <button id="fr-history-btn" onclick="frToggleHistory()" style="font-size:12px;background:none;border:1px solid var(--border);color:var(--sub);border-radius:6px;padding:4px 10px;cursor:pointer">🕘 Consultés récemment</button>
+        </div>
+        <div id="fr-history" class="fr-noprint" style="display:none;margin:-4px 0 14px;background:var(--card);border:1px solid var(--border);border-radius:10px;padding:12px 16px"></div>
+
         <!-- Résultats -->
         <div id="fr-results" style="display:flex;flex-direction:column;gap:10px;min-height:80px;">
           <div style="color:var(--sub);font-size:13px;padding:20px 0;">Recherchez une notion, un article (ex. « L1234-9 ») ou une décision, dans toutes les juridictions : Cour de cassation, cours d’appel, tribunaux, Conseil d’État, Conseil constitutionnel… Les arrêts publiés au Bulletin apparaissent en premier.</div>
@@ -9899,6 +9905,7 @@ async function frOpenArticle(code, num, asOf = '') {
     const r = await fetch(`/api/v1/legal-fr/article?${qs}`, { headers: { 'X-User-Token': state.token || '' } });
     if (!r.ok) { box.innerHTML = `<div style="color:var(--red);font-size:13px">${frErrorMessage(r.status)}</div>`; return; }
     const a = await r.json();
+    if (!asOf) frHistoryAdd({ kind: 'article', code, num, title: `${a.code_title || a.code || ''} art. ${num}`.trim(), sub: a.status || '' });
     const versions = (a.versions || []).map(v => `
       <li style="margin:4px 0">
         <a href="#" onclick="frShowVersion('${escHtml(v.id)}', this);return false" style="color:var(--text)">${v.version ? 'Version ' + escHtml(v.version) : 'Version'}</a>
@@ -9935,6 +9942,62 @@ async function frOpenArticle(code, num, asOf = '') {
   } catch(e) {
     box.innerHTML = `<div style="color:var(--red);font-size:13px">Erreur : ${escHtml(e.message)}</div>`;
   }
+}
+
+// ── Historique des documents consultés : dans ce navigateur seulement (localStorage) ──
+const FR_HISTORY_KEY = 'baobab.droitfr.historique';
+const FR_HISTORY_MAX = 50;
+
+function frHistoryRead() {
+  try { const list = JSON.parse(localStorage.getItem(FR_HISTORY_KEY) || '[]'); return Array.isArray(list) ? list : []; }
+  catch (_) { return []; }
+}
+
+function frHistoryAdd(entry) {
+  try {
+    const key = [entry.kind, entry.source || '', entry.id || '', entry.code || '', entry.num || ''].join('|');
+    const list = frHistoryRead().filter(e => [e.kind, e.source || '', e.id || '', e.code || '', e.num || ''].join('|') !== key);
+    list.unshift({ ...entry, at: new Date().toISOString() });
+    localStorage.setItem(FR_HISTORY_KEY, JSON.stringify(list.slice(0, FR_HISTORY_MAX)));
+    if (document.getElementById('fr-history')?.style.display === 'block') frRenderHistory();
+  } catch (_) { /* navigation privée ou stockage plein : l'historique est facultatif */ }
+}
+
+function frHistoryClear() {
+  try { localStorage.removeItem(FR_HISTORY_KEY); } catch (_) {}
+  frRenderHistory();
+}
+
+function frHistoryOpen(i) {
+  const e = frHistoryRead()[i]; if (!e) return;
+  if (e.kind === 'decision') frOpenDecision(e.id, e.source || 'judilibre');
+  else if (e.kind === 'text') frOpenText(e.id);
+  else if (e.kind === 'article') frOpenArticle(e.code, e.num);
+}
+
+function frRenderHistory() {
+  const box = document.getElementById('fr-history'); if (!box) return;
+  const list = frHistoryRead();
+  const icon = { decision: '⚖️', text: '📜', article: '§' };
+  box.innerHTML = `
+    <div style="display:flex;justify-content:space-between;align-items:baseline;gap:10px;flex-wrap:wrap">
+      <div style="font-size:13px;font-weight:700;color:var(--text)">Consultés récemment <span style="font-weight:400;font-size:11px;color:var(--sub)">— gardés dans ce navigateur seulement</span></div>
+      ${list.length ? `<button onclick="frHistoryClear()" style="font-size:11px;background:none;border:1px solid var(--border);color:var(--sub);border-radius:6px;padding:2px 8px;cursor:pointer">Effacer l’historique</button>` : ''}
+    </div>
+    ${list.length ? `<ol style="list-style:none;margin:8px 0 0;padding:0">${list.map((e, i) => `
+      <li style="margin:5px 0;font-size:13px;display:flex;gap:8px;align-items:baseline">
+        <span style="width:18px;text-align:center">${icon[e.kind] || '•'}</span>
+        <a href="#" onclick="frHistoryOpen(${i});return false" style="color:var(--text);text-decoration:none;flex:1">${escHtml(e.title || e.id || '')}${e.sub ? ` <span style="color:var(--sub);font-size:12px">— ${escHtml(e.sub)}</span>` : ''}</a>
+        <span style="font-size:11px;color:var(--sub);white-space:nowrap">${escHtml(new Date(e.at).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' }))}</span>
+      </li>`).join('')}</ol>`
+      : '<div style="font-size:12px;color:var(--sub);margin-top:6px">Aucun document consulté pour l’instant. Les décisions, lois et articles que vous ouvrez s’afficheront ici.</div>'}`;
+}
+
+function frToggleHistory() {
+  const box = document.getElementById('fr-history');
+  const open = box.style.display !== 'block';
+  box.style.display = open ? 'block' : 'none';
+  if (open) frRenderHistory();
 }
 
 // ── Liseuse des décisions : lecture rapide, chronologie de l'affaire, texte ──
@@ -10004,6 +10067,7 @@ async function frOpenDecision(id, source = 'judilibre') {
     if (!r.ok) { box.innerHTML = `<button class="fr-noprint" onclick="frCloseReader()" style="font-size:12px;margin-bottom:10px;background:none;border:1px solid var(--border);color:var(--sub);border-radius:6px;padding:4px 10px;cursor:pointer">← Retour aux résultats</button><div style="color:var(--red);font-size:13px">${frErrorMessage(r.status)}</div>`; return; }
     const d = await r.json();
     frReaderDoc = d;
+    frHistoryAdd({ kind: 'decision', source, id, title: d.ref, sub: d.solution || '' });
     const chrono = d.chronology || [];
     const attacked = chrono.find(e => /attaquée/.test(e.role));
     const quick = [d.ref, d.solution, ...(d.publication || []), d.particular_interest ? 'Intérêt particulier' : '',
@@ -10088,6 +10152,7 @@ async function frOpenText(id) {
       box.innerHTML = `${back}<div style="color:var(--red);font-size:13px;margin-top:10px">${escHtml(msg)}</div>`; return;
     }
     const t = await r.json();
+    frHistoryAdd({ kind: 'text', id, title: t.title, sub: t.state || '' });
     frReaderDoc = { ref: t.title, solution: t.jorf ? 'publié au ' + t.jorf : '', ecli: t.nor ? 'NOR ' + t.nor : '' };
     const decrees = (t.chronology || []).filter(e => e.kind === 'application').length;
     const quick = [t.title,
