@@ -620,8 +620,10 @@ async def _followups(sheet: dict) -> list[dict]:
     async def run(q: dict) -> list[dict]:
         try:
             payload = await _piste_get(JUDILIBRE_BASE, "/search", {
-                "query": q["query"], "operator": "exact", "jurisdiction": q["jurisdiction"],
-                "sort": "date", "order": "asc", "page_size": 10,
+                # expression entre guillemets : seule forme précise (l'opérateur « exact »
+                # de Judilibre ne l'est pas, constaté le 2026-12-12)
+                "query": f'"{q["query"]}"', "jurisdiction": q["jurisdiction"],
+                "sort": "date", "order": "asc", "page_size": 20,
                 "date_start": q.get("date_start"),
             })
         except Exception:
@@ -653,7 +655,7 @@ async def _followups(sheet: dict) -> list[dict]:
                 return same_case(await _piste_get(JUDILIBRE_BASE, "/decision", {"id": event["id"]}), sheet)
             except Exception:
                 return False
-        events = events[:8]
+        events = events[:20]
         verdicts = await asyncio.gather(*[confirm(e) for e in events])
         events = [e for e, ok in zip(events, verdicts) if ok]
     for event in events:

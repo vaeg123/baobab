@@ -195,7 +195,7 @@ def test_decision_route_judilibre_with_followups(client, monkeypatch):
     # ni la décision elle-même, ni un résultat qui ne cite pas le pourvoi
     assert [f["court"] for f in d["followups"]] == ["CA Paris, 2028-03-01, n° 27/00001"]
     search = [p for path, p in calls if path == "/search"][0]
-    assert search["operator"] == "exact" and search["query"] == "22-21.058" and search["jurisdiction"] == ["ca", "cc"]
+    assert "operator" not in search and search["query"] == '"22-21.058"' and search["jurisdiction"] == ["ca", "cc"]
     assert search["date_start"] == "2026-12-11"
 
 
