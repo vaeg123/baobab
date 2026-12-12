@@ -943,35 +943,68 @@
     .success-banner .title { font-size: 14px; font-weight: 700; color: #2E7D52; margin-bottom: 3px; }
     .success-banner .desc  { font-size: 12px; color: rgba(80,208,144,0.7); line-height: 1.5; }
 
-    /* ── QUESTION BAR ──────────────────── */
-    .question-block { margin-bottom: 2rem; }
-    .question-block-label {
-      font-size: 10px; font-weight: 700; text-transform: uppercase;
-      letter-spacing: 1.5px; color: var(--sub); margin-bottom: 10px;
+    /* ── ZONE DE QUESTION (en tête de l'espace) ── */
+    .ask-hero {
+      margin: 0.5rem 0 1.75rem; padding: 26px 28px 22px;
+      background: linear-gradient(160deg, var(--surface) 0%, var(--card) 100%);
+      border: 1px solid rgba(191,78,30,0.22); border-radius: 18px;
+      box-shadow: 0 10px 30px -18px rgba(60,20,5,0.45), 0 1px 0 rgba(255,255,255,0.6) inset;
+      position: relative; overflow: hidden;
     }
+    .ask-hero::before {
+      content: ''; position: absolute; inset: 0 0 auto 0; height: 4px;
+      background: linear-gradient(90deg, var(--clay), var(--gold));
+    }
+    .ask-eyebrow {
+      font-size: 10px; font-weight: 700; text-transform: uppercase;
+      letter-spacing: 1.6px; color: var(--clay); margin-bottom: 8px;
+    }
+    .ask-title { margin: 0; font-size: 26px; line-height: 1.2; font-weight: 700; color: var(--text); letter-spacing: -0.3px; }
+    .ask-sub { margin: 8px 0 18px; font-size: 13.5px; line-height: 1.6; color: var(--sub); max-width: 760px; }
     .question-wrap {
-      background: var(--card); border: 1.5px solid var(--border);
-      border-radius: 12px; overflow: hidden; transition: border-color 0.2s, box-shadow 0.2s;
+      background: var(--bg); border: 1.5px solid rgba(191,78,30,0.22);
+      border-radius: 14px; overflow: hidden; transition: border-color 0.2s, box-shadow 0.2s;
     }
     .question-wrap:focus-within {
-      border-color: var(--gold); box-shadow: 0 0 0 3px rgba(191,78,30,0.08);
+      border-color: var(--clay); box-shadow: 0 0 0 4px rgba(191,78,30,0.12);
     }
     .question-wrap textarea {
       border: none; border-radius: 0; background: transparent;
-      resize: none; padding: 16px 18px; font-size: 14px;
-      min-height: 88px; line-height: 1.6; box-shadow: none !important;
+      resize: none; padding: 18px 20px; font-size: 16px;
+      min-height: 120px; line-height: 1.65; box-shadow: none !important; color: var(--text);
     }
+    .question-wrap textarea::placeholder { color: rgba(122,80,53,0.6); }
     .question-footer {
-      display: flex; align-items: center; gap: 10px;
-      padding: 10px 14px; border-top: 1px solid var(--border);
-      background: rgba(60,20,5,0.03);
+      display: flex; align-items: flex-end; gap: 14px; flex-wrap: wrap;
+      padding: 12px 16px; border-top: 1px solid var(--border);
+      background: rgba(237,224,207,0.45);
     }
-    .question-footer select {
-      width: auto; flex: 1; max-width: 220px; padding: 7px 10px;
-      font-size: 12px; background: var(--bg); border-color: var(--border);
+    .ask-field { display: flex; flex-direction: column; gap: 4px; font-size: 11px; font-weight: 600; color: var(--sub); }
+    .ask-field em { font-style: normal; font-weight: 400; opacity: 0.8; }
+    .ask-field select, .ask-field input {
+      width: auto; min-width: 190px; padding: 8px 10px; font-size: 13px;
+      background: var(--bg); border: 1px solid var(--border); border-radius: 8px; color: var(--text);
     }
-    .question-hint {
-      font-size: 11px; color: var(--sub); padding: 8px 18px 0; line-height: 1.5;
+    .ask-field input { min-width: 150px; }
+    .ask-submit { margin-left: auto; display: flex; align-items: center; gap: 12px; }
+    .ask-kbd { font-size: 11px; color: var(--sub); opacity: 0.85; white-space: nowrap; }
+    .ask-btn { padding: 11px 22px; font-size: 14px; font-weight: 700; border-radius: 10px; white-space: nowrap;
+      box-shadow: 0 6px 16px -8px rgba(191,78,30,0.8); }
+    .ask-examples { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 14px; font-size: 12px; color: var(--sub); }
+    .ask-examples button {
+      font: inherit; font-size: 12px; color: var(--text); background: rgba(253,248,243,0.75);
+      border: 1px solid var(--border); border-radius: 999px; padding: 5px 12px; cursor: pointer;
+      transition: border-color .15s, background .15s, transform .15s;
+    }
+    .ask-examples button:hover { border-color: var(--clay); background: var(--bg); transform: translateY(-1px); }
+    .ask-trust { list-style: none; display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 14px 0 0; padding: 0; font-size: 11.5px; color: var(--sub); }
+    .ask-trust li::before { content: '✓'; color: var(--green, #2E7D52); font-weight: 700; margin-right: 6px; }
+    @media (max-width: 640px) {
+      .ask-hero { padding: 20px 16px 18px; border-radius: 14px; }
+      .ask-title { font-size: 21px; }
+      .ask-submit { margin-left: 0; width: 100%; justify-content: space-between; }
+      .ask-kbd { display: none; }
+      .ask-btn { width: 100%; }
     }
 
     /* ── FICHE ARRÊT ───────────────────── */
@@ -3138,6 +3171,58 @@
         <div class="page-title" id="client-title">Mon espace</div>
         <div class="page-sub" id="client-subtitle">Bienvenue sur BAOBAB.</div>
 
+        <!-- Zone de question : en tête de l'espace, mise en valeur -->
+        <section class="ask-hero" aria-labelledby="ask-title">
+          <div class="ask-eyebrow">Comprendre · Comparer · Mesurer · Anticiper · Agir</div>
+          <h2 id="ask-title" class="ask-title">Quelle est votre question juridique ?</h2>
+          <p class="ask-sub">Décrivez la situation en langage courant, ou collez un arrêt, un article ou un contrat. Baobab répond à partir des textes officiels et de la jurisprudence, cités et vérifiables.</p>
+          <div class="question-wrap">
+            <textarea id="legal_question" rows="4"
+              onkeydown="if((event.ctrlKey||event.metaKey)&&event.key==='Enter'){event.preventDefault();analyserQuestion();}"
+              oninput="this.style.height='auto';this.style.height=Math.min(this.scrollHeight,420)+'px'"
+              placeholder="Ex. : un salarié embauché le 2 mai 2014 a été licencié le 3 mars 2015 ; avait-il droit à l’indemnité légale de licenciement ?"></textarea>
+            <div class="question-footer">
+              <label class="ask-field">
+                <span>Domaine</span>
+                <select id="question_domain">
+                  <option value="">Tous les domaines</option>
+                  <option value="fr_affaires">France — droit des affaires</option>
+                  <option value="fr_travail">France — droit du travail</option>
+                  <option value="cima">Assurance — CIMA</option>
+                  <option value="ohada">Droit des affaires — OHADA</option>
+                  <option value="bceao">Banque & Finance — BCEAO</option>
+                  <option value="civil">Droit civil</option>
+                  <option value="penal">Droit pénal</option>
+                </select>
+              </label>
+              <label class="ask-field" title="Droit français : l'analyse applique les articles dans leur version en vigueur à cette date">
+                <span>Date des faits <em>(facultatif)</em></span>
+                <input type="date" id="question_facts_date">
+              </label>
+              <div class="ask-submit">
+                <span class="ask-kbd">Ctrl + Entrée</span>
+                <button class="btn btn-primary ask-btn" onclick="analyserQuestion()" id="question-btn">Analyser ma question →</button>
+              </div>
+            </div>
+          </div>
+          <div class="ask-examples">
+            <span>Exemples :</span>
+            <button type="button" onclick="qaFill('Un salarié en CDI, embauché le 2 mai 2014, a été licencié pour motif personnel le 3 mars 2015. Avait-il droit à l’indemnité légale de licenciement ?','fr_travail','2015-03-03')">Indemnité de licenciement en 2015</button>
+            <button type="button" onclick="qaFill('Quelles sont les conditions de validité d’une convention réglementée dans une société anonyme et quelles sont les sanctions en cas de défaut d’autorisation ?','fr_affaires')">Conventions réglementées en SA</button>
+            <button type="button" onclick="qaFill('Quelles sont les étapes et les pièces nécessaires pour créer une SARL selon l’Acte uniforme OHADA ?','ohada')">Créer une SARL (OHADA)</button>
+            <button type="button" onclick="qaFill('Quel délai l’assureur doit-il respecter pour indemniser un sinistre selon le Code CIMA, et quelles sanctions en cas de retard ?','cima')">Délai d’indemnisation (CIMA)</button>
+          </div>
+          <ul class="ask-trust">
+            <li>Textes officiels cités</li>
+            <li>Droit applicable à la date des faits</li>
+            <li>Jurisprudence vérifiable</li>
+            <li>Évolutions à surveiller</li>
+          </ul>
+        </section>
+
+        <!-- Zone de résultat -->
+        <div id="legal-result" class="hidden"></div>
+
         <!-- Quick actions -->
         <div class="qa-grid" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:0.75rem;margin-bottom:1.5rem">
           <div class="qa-card" onclick="qaFill('Comment cette règle a-t-elle évolué, quelle version est applicable aujourd’hui et quelles évolutions officielles faut-il surveiller ?','')" style="background:var(--card);border:1px solid var(--border);border-radius:10px;padding:1rem;cursor:pointer;transition:border-color .2s,transform .2s" onmouseover="this.style.borderColor='var(--gold)';this.style.transform='translateY(-2px)'" onmouseout="this.style.borderColor='var(--border)';this.style.transform=''">
@@ -3197,35 +3282,6 @@
           </div>
         </div>
 
-        <!-- Barre de question juridique -->
-        <div class="question-block">
-          <div class="question-block-label">Comprendre · Comparer · Mesurer · Anticiper · Agir</div>
-          <div class="question-wrap">
-            <textarea id="legal_question"
-              placeholder="Posez votre question en langage courant, collez un arrêt, un article de loi ou décrivez votre situation…"></textarea>
-            <div class="question-footer">
-              <select id="question_domain">
-                <option value="">Tous les domaines</option>
-                <option value="fr_affaires">France — droit des affaires</option>
-                <option value="fr_travail">France — droit du travail</option>
-                <option value="cima">Assurance — CIMA</option>
-                <option value="ohada">Droit des affaires — OHADA</option>
-                <option value="bceao">Banque & Finance — BCEAO</option>
-                <option value="civil">Droit civil</option>
-                <option value="penal">Droit pénal</option>
-              </select>
-              <label title="Droit français : l'analyse applique les articles dans leur version en vigueur à cette date" style="display:flex;align-items:center;gap:6px;font-size:12px;color:var(--sub);white-space:nowrap">
-                Date des faits
-                <input type="date" id="question_facts_date" style="width:auto;padding:6px 8px;font-size:12px;background:var(--bg);border:1px solid var(--border);border-radius:6px;color:var(--text)">
-              </label>
-              <button class="btn btn-primary btn-sm" onclick="analyserQuestion()" id="question-btn" style="white-space:nowrap">Analyser →</button>
-            </div>
-          </div>
-          <div class="question-hint">Chaque réponse expose l'origine de la règle, le droit applicable à la date choisie, son impact et les seules évolutions futures vérifiables.</div>
-        </div>
-
-        <!-- Zone de résultat -->
-        <div id="legal-result" class="hidden"></div>
 
         <!-- Services disponibles -->
         <div id="client-workspace">
@@ -5542,11 +5598,13 @@ const serviceCatalog = [
 
 let currentClientWorkspace = null;
 
-function qaFill(question, domain) {
+function qaFill(question, domain, factsDate) {
   const ta = document.getElementById('legal_question');
   const sel = document.getElementById('question_domain');
-  if (ta) { ta.value = question; ta.focus(); }
+  const fd = document.getElementById('question_facts_date');
+  if (ta) { ta.value = question; ta.dispatchEvent(new Event('input')); ta.focus(); ta.scrollIntoView({ behavior: 'smooth', block: 'center' }); }
   if (sel && domain) sel.value = domain;
+  if (fd) fd.value = factsDate || '';
   ta.style.transition = 'box-shadow .3s';
   ta.style.boxShadow = '0 0 0 3px rgba(191,78,30,0.3)';
   setTimeout(() => { ta.style.boxShadow = ''; }, 1200);
@@ -7988,7 +8046,7 @@ function analyserQuestion() {
             </div>
             <div style="margin-top:12px;font-size:11px;color:var(--sub)">Contactez votre gestionnaire BAOBAB pour upgrader.</div>
           </div>`;
-        btn.disabled = false; btn.textContent = 'Analyser →';
+        btn.disabled = false; btn.textContent = 'Analyser ma question →';
         result.scrollIntoView({ behavior: 'smooth', block: 'start' });
         return;
       }
@@ -8108,7 +8166,7 @@ function analyserQuestion() {
       </div>`;
   })
   .finally(() => {
-    btn.disabled = false; btn.textContent = 'Analyser →';
+    btn.disabled = false; btn.textContent = 'Analyser ma question →';
     result.scrollIntoView({ behavior: 'smooth', block: 'start' });
   });
 }
