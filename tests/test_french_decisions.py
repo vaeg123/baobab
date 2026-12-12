@@ -7,6 +7,7 @@ from baobab.api.main import app
 from baobab.api.routes import legal_fr
 from baobab.core.french_decisions import (
     build_chronology,
+    cites,
     deferred_decision_from_text,
     followup_queries,
     judilibre_sheet,
@@ -103,14 +104,34 @@ def test_chronology_keeps_forward_and_sorts_by_date():
     assert chrono[1]["ongoing"] is True
 
 
+def test_cites_rejects_same_day_decisions_that_do_not_quote_the_judgment():
+    q = {"date_words": "10 décembre 2026", "place": "paris"}
+    good = {"highlights": {"text": ["contre l'arrêt rendu le <em>10 décembre 2026</em> par la <em>cour d'appel de Paris</em> (pôle 5)"]}}
+    same_day = {"highlights": {"text": ["ARRÊT DE LA COUR DE CASSATION DU <em>10 DÉCEMBRE 2026</em>"],
+                               "expose": ["l'arrêt rendu le 3 mars 2024 par la cour d'appel de Lyon"]}}
+    assert cites(good, q) is True
+    assert cites(same_day, q) is False
+    assert cites({"highlights": [{"key": "motivations", "value": ["pourvoi n° <em>22-21.058</em>"]}]}, {"number": "22-21.058"})
+    assert cites({}, q) is False
+
+
+def test_deferred_decision_with_plural_heading():
+    text = ("Décision déférée à la Cour : Décision n° 15 (procédure n° 22-09) rendue par l'Autorité des marchés "
+            "financiers du 27 novembre 2023 REQUÉRANTS ET DÉFENDEURS AU RECOURS INCIDENT : M. [S]")
+    d = deferred_decision_from_text(text)
+    assert d["date"] == "2023-11-27"
+    assert d["court"].endswith("Autorité des marchés financiers du 27 novembre 2023")
+
+
 def test_followup_queries():
     cass = judilibre_sheet(CASS)
-    assert followup_queries(cass) == [{"query": "22-21.058", "jurisdiction": ["ca", "cc"],
-                                       "role": "Cite ce pourvoi (renvoi, nouveau pourvoi…)"}]
+    q = followup_queries(cass)[0]
+    assert (q["query"], q["jurisdiction"], q["number"], q["date_start"]) == ("22-21.058", ["ca", "cc"], "22-21.058", "2026-12-11")
     ca = judilibre_sheet(CA, {"ca_paris": "Cour d'appel de Paris"})
     queries = followup_queries(ca)
-    assert queries[0] == {"query": "10 décembre 2026 par la cour d'appel de Paris", "jurisdiction": ["cc"],
-                          "role": "Pourvoi en cassation (probable)"}
+    assert queries[0]["query"] == "10 décembre 2026 par la cour d'appel de Paris"
+    assert queries[0]["jurisdiction"] == ["cc"] and queries[0]["role"] == "Pourvoi en cassation (probable)"
+    assert (queries[0]["date_words"], queries[0]["place"], queries[0]["date_start"]) == ("10 décembre 2026", "paris", "2026-12-11")
     tj = judilibre_sheet({**CA, "jurisdiction": "tj", "location": "tj75056"}, {"tj75056": "Tribunal judiciaire de Paris"})
     assert followup_queries(tj)[0]["query"] == "10 décembre 2026 par le tribunal judiciaire de Paris"
     assert followup_queries(tj)[0]["jurisdiction"] == ["ca"]
@@ -157,16 +178,22 @@ def test_decision_route_judilibre_with_followups(client, monkeypatch):
         if path == "/decision":
             return CASS
         return {"results": [{"id": "7000a1b2c3d4e5f607182930", "jurisdiction": "ca", "location": "ca_paris",
-                             "number": "27/00001", "decision_date": "2028-03-01"},
-                            {"id": CASS["id"], "jurisdiction": "cc", "number": "22-21.058", "decision_date": "2026-12-10"}]}
+                             "number": "27/00001", "decision_date": "2028-03-01",
+                             "highlights": {"text": ["Vu l'arrêt de cassation (pourvoi n° <em>22-21.058</em>)"]}},
+                            {"id": "7000a1b2c3d4e5f607182931", "jurisdiction": "cc", "number": "27-10.000",
+                             "decision_date": "2028-05-01", "highlights": {"text": ["sans rapport"]}},
+                            {"id": CASS["id"], "jurisdiction": "cc", "number": "22-21.058", "decision_date": "2026-12-10",
+                             "highlights": {"text": ["n° <em>22-21.058</em>"]}}]}
     monkeypatch.setattr(legal_fr, "_piste_get", fake_get)
     r = client.get("/api/v1/legal-fr/decision", params={"id": CASS["id"]})
     assert r.status_code == 200
     d = r.json()
     assert d["ref"] == "Cass. 3e civ., 10 décembre 2026, n° 22-21.058"
-    assert [f["court"] for f in d["followups"]] == ["CA Paris, 2028-03-01, n° 27/00001"]  # sans la décision elle-même
+    # ni la décision elle-même, ni un résultat qui ne cite pas le pourvoi
+    assert [f["court"] for f in d["followups"]] == ["CA Paris, 2028-03-01, n° 27/00001"]
     search = [p for path, p in calls if path == "/search"][0]
     assert search["operator"] == "exact" and search["query"] == "22-21.058" and search["jurisdiction"] == ["ca", "cc"]
+    assert search["date_start"] == "2026-12-11"
 
 
 def test_decision_route_legifrance_and_validation(client, monkeypatch):

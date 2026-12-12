@@ -153,10 +153,13 @@ def _event_from_link(link: dict, role: str) -> dict | None:
 def deferred_decision_from_text(text: str | None) -> dict | None:
     """« Décision déférée à la Cour : Jugement du 12 janvier 2024 - Tribunal judiciaire de Paris - RG n° 21/1234 »."""
     flat = re.sub(r"\s+", " ", text or "")
-    m = re.search(r"D[ée]cision d[ée]f[ée]r[ée]e(?: [àa] la [Cc]our)?\s*:\s*(.{10,260}?)(?=\s(?:APPELANT|INTIM|REQU[ÉE]RANT|DEMANDEUR|D[ÉE]FENDEUR|PARTIES|COMPOSITION|ENTRE)\b|$)", flat)
+    m = re.search(r"D[ée]cision d[ée]f[ée]r[ée]e(?: [àa] la [Cc]our)?\s*:\s*(.{10,300}?)(?=\s(?:APPELANT|INTIM|REQU[ÉE]RANT|DEMANDEUR|D[ÉE]FENDEUR|PARTIES|COMPOSITION|ENTRE|DÉBATS|DEBATS)|$)", flat)
     if not m:
         return None
     description = m.group(1).strip(" .-:")
+    if len(description) > 240:  # pas de rubrique suivante reconnue : couper après la date
+        cut = re.search(r"\d{4}\b", description)
+        description = description[: cut.end()] if cut else description[:240]
     number = re.search(r"\b(?:RG|R\.G\.|n°)\s*(?:n°\s*)?([0-9]{2}/[0-9]{3,6}|[0-9A-Z\-/]{5,})", description)
     return {
         "date": _iso_from_text(description),
@@ -362,6 +365,49 @@ def _with_article(label: str) -> str:
     return f"{'la' if feminine else 'le'} {lowered}"
 
 
+def _next_day(iso: str | None) -> str | None:
+    try:
+        from datetime import date, timedelta
+        return (date.fromisoformat((iso or "")[:10]) + timedelta(days=1)).isoformat()
+    except ValueError:
+        return None
+
+
+def _highlights(item: dict) -> list[str]:
+    """Passages surlignés d'un résultat Judilibre, en minuscules, sans balises."""
+    raw = item.get("highlights") or {}
+    values: list[str] = []
+    if isinstance(raw, dict):
+        for v in raw.values():
+            values.extend(v if isinstance(v, list) else [v])
+    elif isinstance(raw, list):
+        for entry in raw:
+            v = entry.get("value") if isinstance(entry, dict) else entry
+            values.extend(v if isinstance(v, list) else [v])
+    out = []
+    for v in values:
+        text = re.sub(r"<[^>]+>", "", str(v or "")).replace("’", "'")
+        out.append(re.sub(r"\s+", " ", text).lower())
+    return out
+
+
+def cites(item: dict, query: dict) -> bool:
+    """Le résultat cite-t-il vraiment la décision ? (la recherche « exacte » de Judilibre
+    n'est pas stricte : vérification sur les passages surlignés)."""
+    passages = _highlights(item)
+    if query.get("number"):
+        return any(query["number"] in p for p in passages)
+    date, place = query.get("date_words", ""), query.get("place", "")
+    if not date or not place:
+        return False
+    for p in passages:
+        for m in re.finditer(re.escape(date), p):
+            window = p[max(0, m.start() - 160): m.end() + 160]
+            if place in window:
+                return True
+    return False
+
+
 def followup_queries(sheet: dict) -> list[dict]:
     """Recherches exactes qui retrouvent les décisions postérieures citant celle-ci.
 
@@ -377,12 +423,16 @@ def followup_queries(sheet: dict) -> list[dict]:
         number = sheet.get("number") or ""
         if not re.fullmatch(r"\d{2}-\d{2}\.\d{3}", number):
             return []
-        return [{"query": number, "jurisdiction": ["ca", "cc"], "role": "Cite ce pourvoi (renvoi, nouveau pourvoi…)"}]
+        return [{"query": number, "jurisdiction": ["ca", "cc"], "role": "Cite ce pourvoi (renvoi, nouveau pourvoi…)",
+                 "number": number, "date_start": _next_day(sheet.get("date"))}]
     if not court or court.upper() == court:
         return []
     target = ["cc"] if code == "ca" else ["ca"]
     role = "Pourvoi en cassation (probable)" if code == "ca" else "Appel (probable)"
+    place = location_label(sheet.get("location"), {sheet.get("location") or "": court}).lower().replace("’", "'")
+    common = {"jurisdiction": target, "role": role, "date_words": date.lower(), "place": place,
+              "date_start": _next_day(sheet.get("date"))}
     return [
-        {"query": f"{date} par {_with_article(court)}", "jurisdiction": target, "role": role},
-        {"query": f"{date} {court}", "jurisdiction": target, "role": role},
+        {"query": f"{date} par {_with_article(court)}", **common},
+        {"query": f"{date} {court}", **common},
     ]

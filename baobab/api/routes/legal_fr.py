@@ -42,7 +42,7 @@ from baobab.core.french_law import (
     legifrance_search_body,
     normalize_suggested_refs,
 )
-from baobab.core.french_decisions import followup_queries, judilibre_sheet, legifrance_decision_sheet
+from baobab.core.french_decisions import cites, followup_queries, judilibre_sheet, legifrance_decision_sheet
 from baobab.core.french_law import _clean as _clean_text
 from baobab.core.french_law import local_article_sheet, local_article_source, pick_version
 
@@ -621,8 +621,8 @@ async def _followups(sheet: dict) -> list[dict]:
         try:
             payload = await _piste_get(JUDILIBRE_BASE, "/search", {
                 "query": q["query"], "operator": "exact", "jurisdiction": q["jurisdiction"],
-                "sort": "date", "order": "asc", "page_size": 5,
-                "date_start": sheet.get("date"),
+                "sort": "date", "order": "asc", "page_size": 10,
+                "date_start": q.get("date_start"),
             })
         except Exception:
             return []
@@ -630,7 +630,7 @@ async def _followups(sheet: dict) -> list[dict]:
         found = []
         for item in payload.get("results") or []:
             d = decision_source(item, names)
-            if not d or item.get("id") == sheet.get("id"):
+            if not d or item.get("id") == sheet.get("id") or not cites(item, q):
                 continue
             found.append({"date": d["date"], "court": d["ref"], "chamber": None, "number": None,
                           "solution": d.get("solution"), "role": q["role"], "id": item.get("id"),
