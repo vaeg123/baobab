@@ -10106,7 +10106,7 @@ async function frOpenText(id) {
         <table class="fr-sched" style="width:100%;border-collapse:collapse;font-size:12px;color:var(--sub);margin-top:8px">
           <tr><th>Article</th><th>Base légale</th><th>Objet</th><th>Mesure</th><th>Effet</th></tr>
           ${t.schedule.map(m => `<tr><td>${escHtml(m.article)}</td><td>${escHtml(m.basis || '')}</td><td>${escHtml(m.subject)}</td>
-            <td>${m.measure_id ? `<a href="#" onclick="frOpenText('${escHtml(m.measure_id)}');return false" style="color:var(--gold)">${escHtml(m.measure)}</a>` : `<em>${escHtml(m.measure || 'non publiée')}</em>`}</td>
+            <td>${m.measure_id ? `<a href="#" onclick="frOpenText('${escHtml(m.measure_id)}');return false" style="color:var(--gold)">${escHtml(m.measure)}</a>` : `<em>${escHtml(m.measure || 'non publiée')}</em>`}${m.existing ? ' <span style="font-size:11px">(texte antérieur)</span>' : ''}</td>
             <td>${m.in_force ? escHtml(frDate(m.in_force)) : ''}</td></tr>`).join('')}
         </table></details>` : '';
     const headings = (t.blocks || []).map((b, i) => ({ ...b, i })).filter(b => b.type === 'heading' && b.level === 1);

@@ -52,7 +52,7 @@ def _ms_or_iso(value) -> str | None:
 
 
 def _code_key(title: str | None) -> str | None:
-    name = (title or "").split(" - ")[0].strip().lower()
+    name = (title or "").split(" - ")[0].strip().rstrip(".").lower()
     return next((key for key, code in FRENCH_CODES.items() if code["titre"].lower() == name), None)
 
 
@@ -145,6 +145,8 @@ def application_schedule(echeancier_html: str | None) -> list[dict]:
             "measure_id": jorf.group(1) if jorf else None,
             "measure_url": url,
             "measure_date": _iso_from_text(published) if jorf or re.match(r"(Décret|Arrêté|Ordonnance)", published) else None,
+            # « Mesure déjà appliquée par un texte réglementaire (existant) : Arrêté du 7 septembre 2001 »
+            "existing": bool(re.match(r"mesure d[ée]j[àa] appliqu", _fold(published))),
             "in_force": f"{deferred.group(3)}-{deferred.group(2)}-{deferred.group(1)}" if deferred else None,
         })
     return measures
@@ -174,7 +176,7 @@ def text_effects(law: dict) -> list[dict]:
             if key in seen:
                 continue
             seen.add(key)
-            code_title = title.split(" - ")[0]
+            code_title = title.split(" - ")[0].strip().rstrip(".")
             code_key = _code_key(title)
             group = groups.setdefault(code_title, {"code": code_title, "code_key": code_key, "items": []})
             effective = _ms_or_iso(link.get("dateDebutCible"))
@@ -267,6 +269,9 @@ def text_sheet(law: dict, dossier: dict | None = None, today: str | None = None)
                        "kind": "vigueur", "future": bool(today and date > today)})
     decrees: dict[str, dict] = {}
     for m in schedule:
+        # seules les mesures prises pour ce texte : pas un texte antérieur déjà existant
+        if m["existing"] or (m["measure_date"] and signed and m["measure_date"] < signed):
+            continue
         if m["measure_id"] and m["measure_id"] not in decrees:
             decrees[m["measure_id"]] = {"date": m["measure_date"], "label": "Mesure d'application publiée",
                                         "detail": m["measure"], "kind": "application", "id": m["measure_id"]}

@@ -166,3 +166,19 @@ def test_text_route(client, monkeypatch):
     assert calls[0] == ("/consult/jorf", {"textCid": "JORFTEXT000050871742"})
     assert client.get("/api/v1/legal-fr/text", params={"id": "LEGIARTI000006419305"}).status_code == 422
     assert client.get("/api/v1/legal-fr/text", params={"id": "LEGITEXT000006072050"}).status_code == 422  # code du travail
+
+
+def test_existing_measures_are_not_application_decrees():
+    table = ("<table><tr><td>Article 75, VII</td><td></td><td>Objet</td>"
+             "<td><a href=\"https://www.legifrance.gouv.fr/jorf/id/JORFTEXT000000585123\">Mesure déjà appliquée par un texte "
+             "règlementaire : Arrêté du 7 septembre 2001</a></td><td></td></tr>"
+             "<tr><td>Article 115</td><td></td><td>Objet</td><td><a href=\"https://www.legifrance.gouv.fr/jorf/id/JORFTEXT000050700000\">"
+             "Décret n° 2025-300 du 1er avril 2025</a></td><td></td></tr></table>")
+    law = {**LAW, "title": "LOI n° 2025-127 du 14 février 2025 de finances pour 2025", "dateParution": 1739577600000,
+           "prepWork": "", "sections": [{"title": "Code de commerce", "articles": [{"num": "1", "content": "x", "lstLienModification": [
+               {"textTitle": "Code de commerce. - art. L225-38", "linkType": "MODIFIE", "articleNum": "L225-38"}]}]}]}
+    dossier = {"dossierLegislatif": {"dossiers": [{"libelleTexte": "Echéancier", "contenuDossier": table}]}}
+    sheet = text_sheet(law, dossier)
+    assert sheet["schedule"][0]["existing"] is True and sheet["schedule"][1]["existing"] is False
+    assert [e["detail"] for e in sheet["chronology"] if e["kind"] == "application"] == ["Décret n° 2025-300 du 1er avril 2025"]
+    assert sheet["effects"][0]["code"] == "Code de commerce" and sheet["effects"][0]["code_key"] == "commerce"
