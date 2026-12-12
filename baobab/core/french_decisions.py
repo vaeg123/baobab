@@ -395,6 +395,8 @@ def cites(item: dict, query: dict) -> bool:
     """Le résultat cite-t-il vraiment la décision ? (la recherche « exacte » de Judilibre
     n'est pas stricte : vérification sur les passages surlignés)."""
     passages = _highlights(item)
+    if not passages and not query.get("number"):
+        return True  # pas de passage renvoyé : le contrôle du numéro d'affaire tranchera
     if query.get("number"):
         return any(query["number"] in p for p in passages)
     date, place = query.get("date_words", ""), query.get("place", "")
@@ -406,6 +408,29 @@ def cites(item: dict, query: dict) -> bool:
             if place in window:
                 return True
     return False
+
+
+def _norm_number(value: str | None) -> str:
+    return re.sub(r"\W", "", value or "").lower()
+
+
+def same_case(candidate: dict, sheet: dict) -> bool:
+    """La décision postérieure (réponse `/decision` complète) vise-t-elle bien celle-ci ?
+
+    Une grande cour rend des dizaines de décisions le même jour : la date et la ville ne
+    suffisent pas. On exige le même identifiant ou le même numéro (RG) dans la décision
+    attaquée, ou ce numéro dans le texte (« Décision déférée … RG n° 19/14773 »)."""
+    number = _norm_number(sheet.get("number"))
+    contested = candidate.get("contested") if isinstance(candidate.get("contested"), dict) else {}
+    if contested.get("id") and contested.get("id") == sheet.get("id"):
+        return True
+    if not number or len(number) < 4:
+        return False
+    if _norm_number(contested.get("number")) == number:
+        return True
+    text = re.sub(r"\s*/\s*", "/", candidate.get("text") or "")
+    raw = re.sub(r"\s*/\s*", "/", sheet.get("number") or "")
+    return bool(raw) and re.search(r"(?<![\w/])" + re.escape(raw) + r"(?![\w/])", text, re.I) is not None
 
 
 def followup_queries(sheet: dict) -> list[dict]:
@@ -428,11 +453,17 @@ def followup_queries(sheet: dict) -> list[dict]:
     if not court or court.upper() == court:
         return []
     target = ["cc"] if code == "ca" else ["ca"]
-    role = "Pourvoi en cassation (probable)" if code == "ca" else "Appel (probable)"
+    role = "Pourvoi en cassation" if code == "ca" else "Appel"
     place = location_label(sheet.get("location"), {sheet.get("location") or "": court}).lower().replace("’", "'")
     common = {"jurisdiction": target, "role": role, "date_words": date.lower(), "place": place,
               "date_start": _next_day(sheet.get("date"))}
-    return [
+    queries = [
         {"query": f"{date} par {_with_article(court)}", **common},
         {"query": f"{date} {court}", **common},
     ]
+    if code == "ca":
+        # forme des arrêts de cassation : « Selon l'arrêt attaqué (Aix-en-Provence, 7 juillet 2022) »
+        town = location_label(sheet.get("location"), {sheet.get("location") or "": court})
+        if town:
+            queries.insert(0, {"query": f"{town}, {date}", **common})
+    return queries

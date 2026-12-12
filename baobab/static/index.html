@@ -10031,7 +10031,7 @@ async function frOpenDecision(id, source = 'judilibre') {
 
         <div style="margin-top:18px;font-size:13px;font-weight:700;color:var(--text)">Chronologie de l’affaire</div>
         <ol class="fr-chrono">${chrono.map(e => frChronoItem(e)).join('')}</ol>
-        ${followups.length ? `<div style="margin-top:6px;font-size:13px;font-weight:700;color:var(--text)">Suites retrouvées par citation <span style="font-weight:400;color:var(--sub);font-size:12px">— décisions postérieures qui mentionnent celle-ci : à vérifier</span></div>
+        ${followups.length ? `<div style="margin-top:6px;font-size:13px;font-weight:700;color:var(--text)">Suites de l’affaire <span style="font-weight:400;color:var(--sub);font-size:12px">— décisions postérieures qui visent celle-ci (numéro d’affaire vérifié) ; liste non exhaustive</span></div>
           <ol class="fr-chrono">${followups.map(e => frChronoItem(e)).join('')}</ol>` : ''}
         ${!followups.length && d.source === 'judilibre' ? '<div style="font-size:12px;color:var(--sub);margin-top:2px">Aucune décision postérieure citant celle-ci n’a été trouvée dans Judilibre.</div>' : ''}
 

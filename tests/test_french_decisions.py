@@ -8,6 +8,7 @@ from baobab.api.routes import legal_fr
 from baobab.core.french_decisions import (
     build_chronology,
     cites,
+    same_case,
     deferred_decision_from_text,
     followup_queries,
     judilibre_sheet,
@@ -112,7 +113,8 @@ def test_cites_rejects_same_day_decisions_that_do_not_quote_the_judgment():
     assert cites(good, q) is True
     assert cites(same_day, q) is False
     assert cites({"highlights": [{"key": "motivations", "value": ["pourvoi n° <em>22-21.058</em>"]}]}, {"number": "22-21.058"})
-    assert cites({}, q) is False
+    assert cites({}, q) is True  # sans passage : décidé par le contrôle du numéro d'affaire
+    assert cites({}, {"number": "22-21.058"}) is False
 
 
 def test_deferred_decision_with_plural_heading():
@@ -129,8 +131,9 @@ def test_followup_queries():
     assert (q["query"], q["jurisdiction"], q["number"], q["date_start"]) == ("22-21.058", ["ca", "cc"], "22-21.058", "2026-12-11")
     ca = judilibre_sheet(CA, {"ca_paris": "Cour d'appel de Paris"})
     queries = followup_queries(ca)
-    assert queries[0]["query"] == "10 décembre 2026 par la cour d'appel de Paris"
-    assert queries[0]["jurisdiction"] == ["cc"] and queries[0]["role"] == "Pourvoi en cassation (probable)"
+    assert queries[0]["query"] == "Paris, 10 décembre 2026"
+    assert queries[1]["query"] == "10 décembre 2026 par la cour d'appel de Paris"
+    assert queries[0]["jurisdiction"] == ["cc"] and queries[0]["role"] == "Pourvoi en cassation"
     assert (queries[0]["date_words"], queries[0]["place"], queries[0]["date_start"]) == ("10 décembre 2026", "paris", "2026-12-11")
     tj = judilibre_sheet({**CA, "jurisdiction": "tj", "location": "tj75056"}, {"tj75056": "Tribunal judiciaire de Paris"})
     assert followup_queries(tj)[0]["query"] == "10 décembre 2026 par le tribunal judiciaire de Paris"
@@ -205,3 +208,30 @@ def test_decision_route_legifrance_and_validation(client, monkeypatch):
     assert r.status_code == 200 and r.json()["followups"] == []
     assert client.get("/api/v1/legal-fr/decision", params={"id": "../etc"}).status_code == 422
     assert client.get("/api/v1/legal-fr/decision", params={"id": "LEGIARTI000006419305", "source": "legifrance"}).status_code == 422
+
+
+def test_same_case_requires_the_case_number():
+    ca = judilibre_sheet(CA, {"ca_paris": "Cour d'appel de Paris"})  # n° 24/02071
+    assert same_case({"contested": {"id": CA["id"]}}, ca)
+    assert same_case({"contested": {"number": "24/02071", "date": "2026-12-10"}}, ca)
+    assert same_case({"text": "Décision déférée à la Cour : arrêt du 10 décembre 2026 - RG n° 24 / 02071 - …"}, ca)
+    # autre arrêt de la même cour, le même jour
+    assert not same_case({"contested": {"number": "24/02077"}, "text": "arrêt rendu le 10 décembre 2026 par la cour d'appel de Paris (RG 24/020710)"}, ca)
+    assert not same_case({}, {**ca, "number": None})
+
+
+def test_decision_route_confirms_followups_of_a_court_of_appeal(client, monkeypatch):
+    async def fake_get(base, path, params=None):
+        if path == "/decision" and params["id"] == CA["id"]:
+            return CA
+        if path == "/decision":
+            return {"id": params["id"], "contested": {"number": "24/02071" if params["id"].endswith("1") else "24/09999"}}
+        hl = {"text": ["contre l'arrêt rendu le <em>10 décembre 2026</em> par la <em>cour d'appel de Paris</em>"]}
+        return {"results": [{"id": "7000a1b2c3d4e5f607182931", "jurisdiction": "cc", "chamber": "soc", "number": "27-10.001",
+                             "decision_date": "2027-06-01", "highlights": hl},
+                            {"id": "7000a1b2c3d4e5f607182932", "jurisdiction": "cc", "chamber": "civ2", "number": "27-10.002",
+                             "decision_date": "2027-06-02", "highlights": hl}]}
+    monkeypatch.setattr(legal_fr, "_piste_get", fake_get)
+    d = client.get("/api/v1/legal-fr/decision", params={"id": CA["id"]}).json()
+    assert [f["id"] for f in d["followups"]] == ["7000a1b2c3d4e5f607182931"]
+    assert d["followups"][0]["verified"] is True and d["followups"][0]["role"] == "Pourvoi en cassation"

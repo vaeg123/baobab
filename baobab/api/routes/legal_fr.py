@@ -42,7 +42,7 @@ from baobab.core.french_law import (
     legifrance_search_body,
     normalize_suggested_refs,
 )
-from baobab.core.french_decisions import cites, followup_queries, judilibre_sheet, legifrance_decision_sheet
+from baobab.core.french_decisions import cites, followup_queries, same_case, judilibre_sheet, legifrance_decision_sheet
 from baobab.core.french_law import _clean as _clean_text
 from baobab.core.french_law import local_article_sheet, local_article_source, pick_version
 
@@ -644,6 +644,20 @@ async def _followups(sheet: dict) -> list[dict]:
             if event["id"] not in seen:
                 seen.add(event["id"])
                 events.append(event)
+
+    if sheet.get("jurisdiction") != "cc" and events:
+        # Date et ville ne suffisent pas (une grande cour rend des dizaines de décisions par
+        # jour) : ouvrir chaque candidate et vérifier qu'elle vise le même numéro d'affaire.
+        async def confirm(event: dict) -> bool:
+            try:
+                return same_case(await _piste_get(JUDILIBRE_BASE, "/decision", {"id": event["id"]}), sheet)
+            except Exception:
+                return False
+        events = events[:8]
+        verdicts = await asyncio.gather(*[confirm(e) for e in events])
+        events = [e for e, ok in zip(events, verdicts) if ok]
+    for event in events:
+        event["verified"] = True
     return sorted(events, key=lambda e: e.get("date") or "")
 
 
