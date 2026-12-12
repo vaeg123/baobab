@@ -430,32 +430,31 @@ async def _judilibre_catalogue() -> dict[str, Any]:
         except Exception:
             return None
 
-    jurisdictions, stats, chambers, *locations = await asyncio.gather(
+    jurisdictions, chambers, *locations = await asyncio.gather(
         safe("/taxonomy", {"id": "jurisdiction"}),
-        safe("/stats", {"keys": "jurisdiction"}),
         safe("/taxonomy", {"id": "chamber", "context_value": "cc"}),
         *[safe("/taxonomy", {"id": "location", "context_value": ctx}) for ctx in JUDILIBRE_LOCATION_CONTEXTS],
     )
-    counts: dict[str, int] = {}
-    results = (stats or {}).get("results") or {}
-    for bucket in results.get("aggregated_data") or results.get("aggregated_date") or []:
-        key = (bucket.get("key") or {}).get("jurisdiction")
-        if key:
-            counts[key] = counts.get(key, 0) + int(bucket.get("decisions_count") or 0)
     pairs = _taxonomy_pairs(jurisdictions) or [{"key": k, "label": v} for k, v in JUDILIBRE_JURISDICTIONS.items()]
+    # /stats ne compte que la Cour de cassation sans filtre : un appel par juridiction.
+    stats = await asyncio.gather(*[safe("/stats", {"jurisdiction": p["key"]}) for p in pairs])
+    counted = [((s or {}).get("results") or {}) for s in stats]
+    starts = [r["min_decision_date"] for r in counted if r.get("min_decision_date")]
+    ends = [r["max_decision_date"] for r in counted if r.get("max_decision_date")]
+    totals = [r.get("total_decisions") for r in counted if r.get("total_decisions") is not None]
     data = {
         "judilibre": {
-            "jurisdictions": [{**p, "count": counts.get(p["key"])} for p in pairs],
+            "jurisdictions": [{**p, "count": r.get("total_decisions")} for p, r in zip(pairs, counted)],
             "locations": {ctx: sorted(_taxonomy_pairs(loc), key=lambda p: p["label"])
                           for ctx, loc in zip(JUDILIBRE_LOCATION_CONTEXTS, locations)},
             "chambers": _taxonomy_pairs(chambers),
-            "total": results.get("total_decisions"),
-            "min_date": results.get("min_decision_date"),
-            "max_date": results.get("max_decision_date"),
+            "total": sum(totals) if totals else None,
+            "min_date": min(starts) if starts else None,
+            "max_date": max(ends) if ends else None,
         },
         "legifrance": [{"key": key, "label": LEGIFRANCE_SCOPES[key]["label"], "fond": LEGIFRANCE_SCOPES[key]["fond"]}
                        for key in LEGIFRANCE_CASE_LAW_SCOPES],
-        "complete": all(x is not None for x in (jurisdictions, stats, *locations)),
+        "complete": jurisdictions is not None and all(s is not None for s in stats),
     }
     if data["complete"]:  # ne garder en mémoire qu'une liste complète
         _JURISDICTIONS_CACHE.update(at=time.time(), data=data)

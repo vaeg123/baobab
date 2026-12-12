@@ -9623,7 +9623,7 @@ const FR_CHAMBERS = [
 // Libellés de repli : la liste réelle et les volumes viennent de /legal-fr/jurisdictions.
 const FR_JURIS_JUDICIAIRE = [
   ['cc', 'Cour de cassation'], ['ca', 'Cours d’appel'], ['tj', 'Tribunaux judiciaires'],
-  ['tcom', 'Tribunaux de commerce'], ['all', 'Toutes les juridictions judiciaires'],
+  ['tcom', 'Tribunaux de commerce'], ['cph', 'Conseils de prud’hommes'], ['all', 'Toutes les juridictions judiciaires'],
 ];
 const FR_JURIS_LEGIFRANCE = [
   ['cetat', 'Conseil d’État, cours administratives d’appel, tribunaux administratifs'],
@@ -9655,7 +9655,11 @@ function frFillScopes() {
   const counts = {};
   (frCatalogue?.judilibre?.jurisdictions || []).forEach(j => { counts[j.key] = j.count; });
   const label = (k, l) => counts[k] ? `${l} — ${Number(counts[k]).toLocaleString('fr-FR')} décisions` : l;
-  const judiciaire = FR_JURIS_JUDICIAIRE.map(([k, l]) => `<option value="${k}">${escHtml(label(k, l))}</option>`).join('');
+  // Liste lue dans Judilibre quand elle est disponible (nouvelles juridictions comprises).
+  const fallback = Object.fromEntries(FR_JURIS_JUDICIAIRE);
+  const live = (frCatalogue?.judilibre?.jurisdictions || []).map(j => [j.key, fallback[j.key] || j.label]);
+  const list = live.length ? [...live, ['all', fallback.all]] : FR_JURIS_JUDICIAIRE;
+  const judiciaire = list.map(([k, l]) => `<option value="${escHtml(k)}">${escHtml(label(k, l))}</option>`).join('');
   const others = FR_JURIS_LEGIFRANCE.map(([k, l]) => `<option value="${k}">${escHtml(l)}</option>`).join('');
   const current = sel.value;
   sel.innerHTML = `<optgroup label="Ordre judiciaire — Judilibre">${judiciaire}</optgroup>`
@@ -9678,10 +9682,11 @@ function frFillSub() {
   document.getElementById('fr-sort').style.display = show;
   let options = null;
   if (jur === 'cc') options = FR_CHAMBERS;
-  else if (['ca', 'tj', 'tcom'].includes(jur)) {
+  else if (jur !== 'all' && !FR_JURIS_LF_KEYS.includes(jur)) {
     const places = frCatalogue?.judilibre?.locations?.[jur] || [];
-    const all = { ca: 'Toutes les cours d’appel', tj: 'Tous les tribunaux judiciaires', tcom: 'Tous les tribunaux de commerce' }[jur];
-    options = [['', all], ...places.map(p => [p.key, p.label])];
+    const all = { ca: 'Toutes les cours d’appel', tj: 'Tous les tribunaux judiciaires', tcom: 'Tous les tribunaux de commerce',
+                  cph: 'Tous les conseils de prud’hommes' }[jur] || 'Tous les sièges';
+    if (places.length) options = [['', all], ...places.map(p => [p.key, p.label])];
   }
   sub.style.display = options ? '' : 'none';
   sub.innerHTML = (options || []).map(([v, l]) => `<option value="${escHtml(v)}">${escHtml(l)}</option>`).join('');

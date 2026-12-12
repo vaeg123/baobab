@@ -269,7 +269,7 @@ def test_judilibre_search_all_jurisdictions_with_period_and_date_sort(client, mo
         "query": "bail commercial", "source": "judilibre", "jurisdiction": "all", "scope": "soc",
         "date_start": "2023-01-01", "date_end": "2024-12-31", "sort": "date"})
     assert r.status_code == 200
-    assert seen["jurisdiction"] == ["cc", "ca", "tj", "tcom"]
+    assert seen["jurisdiction"] == ["cc", "ca", "tj", "tcom", "cph"]
     assert seen["chamber"] is None  # la chambre ne vaut que pour la seule Cour de cassation
     assert seen["sort"] == "date" and seen["date_start"] == "2023-01-01"
     assert [x["jurisdiction"] for x in r.json()["results"]] == ["cc", "ca"]
@@ -312,9 +312,8 @@ def test_jurisdictions_catalogue_reads_judilibre_and_lists_other_orders(client, 
     async def fake_get(base, path, params=None):
         calls.append((path, params.get("id"), params.get("context_value")))
         if path == "/stats":
-            return {"results": {"total_decisions": 10, "min_decision_date": "1860-08-01", "max_decision_date": "2026-12-10",
-                                "aggregated_data": [{"key": {"jurisdiction": "cc"}, "decisions_count": 7},
-                                                    {"key": {"jurisdiction": "ca"}, "decisions_count": 3}]}}
+            n, start = {"cc": (7, "1860-08-01"), "ca": (3, "1997-01-02")}[params["jurisdiction"]]
+            return {"results": {"total_decisions": n, "min_decision_date": start, "max_decision_date": "2026-12-10"}}
         if params.get("id") == "jurisdiction":
             return {"id": "jurisdiction", "result": {"cc": "Cour de cassation", "ca": "Cour d'appel"}}
         if params.get("id") == "location" and params.get("context_value") == "ca":
@@ -327,6 +326,7 @@ def test_jurisdictions_catalogue_reads_judilibre_and_lists_other_orders(client, 
     assert d["judilibre"]["jurisdictions"] == [{"key": "cc", "label": "Cour de cassation", "count": 7},
                                                {"key": "ca", "label": "Cour d'appel", "count": 3}]
     assert [p["key"] for p in d["judilibre"]["locations"]["ca"]] == ["ca_paris", "ca_rennes"]
+    assert d["judilibre"]["total"] == 10 and d["judilibre"]["min_date"] == "1860-08-01"
     assert {x["fond"] for x in d["legifrance"]} == {"CETAT", "CONSTIT", "JURI", "JUFI", "CNIL"}
     assert d["complete"] is True
     # Deuxième appel : servi par le cache, aucun appel PISTE.

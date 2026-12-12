@@ -49,7 +49,7 @@ _PREFIXED_ARTICLE = re.compile(r"\b([LRD])\s?\.?\s?(\d{3,4}(?:-\d+){1,3})\b")
 # « article 1240 du code civil », « art. 9 du code de procédure civile »
 _NUMERIC_ARTICLE = re.compile(r"\bart(?:icle|\.)?\s+(\d{1,4}(?:-\d+)*)\s+(?:du\s+)?(code\s+[^,.;:?!]+)", re.I)
 
-_JURISDICTIONS = {"cc": "Cass.", "ca": "CA", "tj": "TJ", "tcom": "T. com."}
+_JURISDICTIONS = {"cc": "Cass.", "ca": "CA", "tj": "TJ", "tcom": "T. com.", "cph": "CPH"}
 
 # Juridictions judiciaires de Judilibre (libellés de repli : la liste réelle
 # est lue en direct par GET /taxonomy?id=jurisdiction).
@@ -58,9 +58,10 @@ JUDILIBRE_JURISDICTIONS = {
     "ca": "Cours d'appel",
     "tj": "Tribunaux judiciaires",
     "tcom": "Tribunaux de commerce",
+    "cph": "Conseils de prud'hommes",
 }
 # Juridictions dont Judilibre connaît les sièges (GET /taxonomy?id=location).
-JUDILIBRE_LOCATION_CONTEXTS = ("ca", "tj", "tcom")
+JUDILIBRE_LOCATION_CONTEXTS = ("ca", "tj", "tcom", "cph")
 _CHAMBERS = {
     "soc": "soc.", "civ1": "1re civ.", "civ2": "2e civ.", "civ3": "3e civ.",
     "comm": "com.", "cr": "crim.", "mi": "ch. mixte", "pl": "ass. plén.",
@@ -171,7 +172,7 @@ def location_label(code: str | None, locations: dict[str, str] | None = None) ->
     label = (locations or {}).get(code)
     if label:
         # « Cour d'appel de Paris » → « Paris » ; « Tribunal judiciaire de Lyon » → « Lyon »
-        short = re.sub(r"^(cour d['’]appel|tribunal judiciaire|tribunal de commerce|tribunal des activit[ée]s [ée]conomiques)\s+(de\s+la\s+|de\s+l['’]|d['’]|de\s+|du\s+|des\s+)?",
+        short = re.sub(r"^(cour d['’]appel|tribunal judiciaire|tribunal de commerce|tribunal des activit[ée]s [ée]conomiques|conseil de prud['’]hommes)\s+(de\s+la\s+|de\s+l['’]|d['’]|de\s+|du\s+|des\s+)?",
                        "", label.strip(), flags=re.I)
         return short or label
     tail = code.split("_", 1)[1] if "_" in code else ""
