@@ -104,8 +104,8 @@ def test_french_question_is_answered_from_official_sources(monkeypatch):
         "legifrance_id": "LEGIARTI000019071126",
     }]
 
-    async def fake_gather(question, *, api_key, model):
-        return official
+    async def fake_gather(question, *, api_key, model, facts_date_input=None):
+        return {"sources": official, "facts": None}
 
     async def no_ohada(conn, question, limit=6):
         raise AssertionError("pas de recherche OHADA pour une question de droit français")
@@ -126,3 +126,36 @@ def test_french_question_is_answered_from_official_sources(monkeypatch):
     prompt = captured["messages"][0]["content"]
     assert "Code du travail, art. L1232-1" in prompt and "DROIT FRANÇAIS" in prompt
     assert "Code du travail, art. L1232-1" in body["fiche"]["trajectoire"]["sources_disponibles"]
+
+
+def test_french_analysis_reasons_at_the_facts_date(monkeypatch):
+    captured, seen = {}, {}
+    _bypass_guards(monkeypatch)
+    _install_fake_anthropic(monkeypatch, captured, '{"type": "analyse", "titre": "Indemnité"}')
+    base = {"source": "legifrance", "ref": "Code du travail, art. L1234-9", "code": "Code du travail", "num": "L1234-9",
+            "url": "https://www.legifrance.gouv.fr/codes/article_lc/x", "as_of": "2015-03-03"}
+    official = [
+        {**base, "status": "modifié", "valid_from": "2008-06-27", "valid_until": "2017-09-24", "role": "applicable",
+         "text": "une année d'ancienneté", "legifrance_id": "LEGIARTI000019071188"},
+        {**base, "status": "en vigueur", "valid_from": "2017-09-24", "valid_until": None, "role": "current",
+         "text": "huit mois d'ancienneté", "legifrance_id": "LEGIARTI000035644154"},
+    ]
+
+    async def fake_gather(question, *, api_key, model, facts_date_input=None):
+        seen["facts_date_input"] = facts_date_input
+        return {"sources": official, "facts": {"date": "2015-03-03", "precision": "jour", "origin": "saisie"}}
+
+    monkeypatch.setattr("baobab.api.routes.legal_fr.gather_french_sources", fake_gather)
+    response = client.post(
+        "/api/v1/legal/analyze",
+        json={"question": "Indemnité de licenciement d'un salarié licencié en mars 2015 ?", "country_code": "FR",
+              "facts_date": "2015-03-03"},
+        headers={"X-User-Token": "token"},
+    )
+    assert response.status_code == 200
+    assert seen["facts_date_input"] == "2015-03-03"
+    assert response.json()["facts_date"] == {"date": "2015-03-03", "precision": "jour", "origin": "saisie"}
+    prompt = captured["messages"][0]["content"]
+    assert "DATE DES FAITS : 2015-03-03, saisie par l'utilisateur" in prompt
+    assert "VERSION APPLICABLE AUX FAITS du 2015-03-03" in prompt and "une année d'ancienneté" in prompt
+    assert "VERSION EN VIGUEUR AUJOURD'HUI" in prompt

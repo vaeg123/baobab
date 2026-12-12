@@ -213,22 +213,57 @@ def decision_source(item: dict, locations: dict[str, str] | None = None) -> dict
     }
 
 
+def _period(source: dict) -> str:
+    start, end = source.get("valid_from"), source.get("valid_until")
+    if start and end and end < "2999":
+        return f"version du {start} au {end}"
+    if start:
+        return f"version en vigueur depuis le {start}"
+    return source.get("status") or "période non précisée"
+
+
 def context_block(source: dict) -> str:
     """Bloc de contexte transmis au modèle pour une source officielle française."""
     if source["source"] == "legifrance":
-        period = f"en vigueur depuis le {source['valid_from']}" if source.get("valid_from") else source["status"]
-        if source["status"] != "en vigueur":
-            period = f"{source['status']}" + (f" (fin : {source['valid_until']})" if source.get("valid_until") else "")
-        header = f"{source['ref']} — {period} — Légifrance {source['legifrance_id']}"
-        return f"--- [{header}] ---\n{source['text'][:2500]}"
+        role = source.get("role")
+        if role == "applicable":
+            label = f"VERSION APPLICABLE AUX FAITS du {source['as_of']} — {_period(source)}"
+        elif role == "current":
+            label = f"VERSION EN VIGUEUR AUJOURD'HUI (postérieure aux faits) — {_period(source)}"
+        elif source.get("status") != "en vigueur":
+            label = f"{source['status']}" + (f" (fin : {source['valid_until']})" if source.get("valid_until") else "")
+        else:
+            label = f"en vigueur depuis le {source['valid_from']}" if source.get("valid_from") else source["status"]
+        header = f"{source['ref']} — {label} — Légifrance {source['legifrance_id']}"
+        limit = 1200 if role == "current" else 2500
+        return f"--- [{header}] ---\n{source['text'][:limit]}"
     header = f"{source['ref']} — {source.get('solution') or 'solution non précisée'}"
     if source.get("ecli"):
         header += f" — {source['ecli']}"
     return f"--- [{header}] ---\n{source['text'][:1500]}"
 
 
+def french_prompt_rules(facts: dict | None = None) -> str:
+    """Règles du prompt ; avec une date des faits, raisonnement sur les versions applicables."""
+    if not facts or not facts.get("date"):
+        return FRENCH_PROMPT_RULES
+    origin = ("saisie par l'utilisateur" if facts.get("origin") == "saisie"
+              else "déduite de la question, à confirmer par l'avocat")
+    precision = {"mois": " (connue au mois près)", "annee": " (connue à l'année près)"}.get(facts.get("precision"), "")
+    return FRENCH_PROMPT_RULES + (
+        f"DATE DES FAITS : {facts['date']}{precision}, {origin}. Applique les blocs « VERSION APPLICABLE "
+        "AUX FAITS » : ce sont les textes en vigueur à cette date. Quand un bloc « VERSION EN VIGUEUR "
+        "AUJOURD'HUI » est fourni pour le même article, signale explicitement que la règle a changé depuis "
+        "les faits et en quoi, sans appliquer la version actuelle aux faits (sauf disposition transitoire "
+        "ou loi d'application immédiate expressément établie par les sources). Si un article n'a pas de "
+        "version applicable à cette date, dis qu'il n'existait pas encore. Indique en tête de la réponse "
+        "la date des faits retenue. Pour la jurisprudence, signale qu'une décision peut porter sur une "
+        "version différente du texte.\n"
+    )
+
+
 FRENCH_PROMPT_RULES = (
-    "DROIT FRANÇAIS : les blocs « Code … art. … — Légifrance » sont le texte officiel en vigueur "
+    "DROIT FRANÇAIS : les blocs « Code … art. … — Légifrance » sont le texte officiel "
     "et les blocs « Cass. … » des décisions Judilibre. Fonde la réponse sur ces textes, cite "
     "précisément chaque article (code et numéro) et chaque décision (juridiction, date, numéro). "
     "N'invente aucun article ni aucune décision ; si un point n'est couvert par aucune source "
@@ -394,6 +429,24 @@ def article_versions(article: dict) -> list[dict]:
             "url": legifrance_url(version.get("id")),
         })
     return sorted(versions, key=lambda v: v["valid_from"] or "", reverse=True)
+
+
+def version_id_at(article: dict, as_of: str) -> str | None:
+    """Identifiant LEGIARTI de la version d'un article Légifrance applicable à une date (ISO)."""
+    for version in article.get("articleVersions") or []:
+        start = _iso_from_ms(version.get("dateDebut"))
+        end = _iso_from_ms(version.get("dateFin"))
+        if (not start or start <= as_of) and (not end or as_of < end):
+            return version.get("id")
+    return None
+
+
+def facts_date(value, precision: str | None = None) -> dict | None:
+    """Date des faits retenue : ISO crédible et non future ; précision jour, mois ou année."""
+    iso = plausible_date(str(value or ""))
+    if not iso or iso > date.today().isoformat():
+        return None
+    return {"date": iso, "precision": precision if precision in {"jour", "mois", "annee"} else "jour"}
 
 
 def article_modifications(article: dict) -> list[dict]:

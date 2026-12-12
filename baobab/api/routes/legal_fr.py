@@ -33,7 +33,9 @@ from baobab.core.french_law import (
     JUDILIBRE_LOCATION_CONTEXTS,
     LEGIFRANCE_CASE_LAW_SCOPES,
     LEGIFRANCE_SCOPES,
+    facts_date,
     plausible_date,
+    version_id_at,
     article_modifications,
     article_source,
     article_versions,
@@ -275,8 +277,12 @@ de codes français les plus utiles pour y répondre (au plus 8, les plus directe
 d'abord) et des mots-clés pour chercher la jurisprudence de la Cour de cassation.
 Codes possibles : {codes}.
 Réponds UNIQUEMENT par un objet JSON, sans texte autour :
-{{"articles": [{{"code": "travail", "num": "L1232-1"}}], "jurisprudence": "mots clés", "chambre": "soc"}}
+{{"articles": [{{"code": "travail", "num": "L1232-1"}}], "jurisprudence": "mots clés", "chambre": "soc",
+  "date_faits": "2015-03-03", "precision_date": "jour"}}
 « chambre » vaut soc, comm, civ1, civ2, civ3, cr ou null.
+« date_faits » : date (AAAA-MM-JJ) des faits juridiquement déterminants (licenciement, signature,
+dommage…) seulement si la question la donne ; si seul le mois est connu, prends le 1er du mois
+(« precision_date » : "mois") ; si seule l'année, le 1er janvier ("annee") ; sinon null.
 
 Question : {question}"""
 
@@ -323,16 +329,44 @@ async def _local_versions(code: str, num: str) -> list[dict]:
         await conn.close()
 
 
-async def _fetch_article(ref: dict) -> dict | None:
-    current = pick_version(await _local_versions(ref["code"], ref["num"]))
-    if current:
-        return local_article_source(ref["code"], current)
+async def _fetch_article(ref: dict, as_of: str | None = None) -> list[dict]:
+    """Article en vigueur ; avec une date des faits, la version applicable à cette date,
+    suivie de la version actuelle quand elle diffère. Base locale d'abord, Légifrance sinon."""
+    rows = await _local_versions(ref["code"], ref["num"])
+    if rows:
+        current = local_article_source(ref["code"], pick_version(rows))
+        if not as_of:
+            return [current]
+        applicable_row = pick_version(rows, datetime.date.fromisoformat(as_of))
+        return _dated_sources(ref, as_of,
+                              local_article_source(ref["code"], applicable_row) if applicable_row else None, current)
     payload = await _piste_post(
         LEGIFRANCE_BASE,
         "/consult/getArticleWithIdAndNum",
         {"id": FRENCH_CODES[ref["code"]]["id"], "num": ref["num"]},
     )
-    return article_source(ref["code"], payload)
+    current = article_source(ref["code"], payload)
+    if not current:
+        return []
+    if not as_of:
+        return [current]
+    version_id = version_id_at((payload or {}).get("article") or {}, as_of)
+    applicable = None
+    if version_id == current["legifrance_id"]:
+        applicable = current
+    elif version_id:
+        applicable = article_source(ref["code"], await _piste_post(LEGIFRANCE_BASE, "/consult/getArticle", {"id": version_id}))
+    return _dated_sources(ref, as_of, applicable, current)
+
+
+def _dated_sources(ref: dict, as_of: str, applicable: dict | None, current: dict) -> list[dict]:
+    if not applicable:
+        # l'article n'existait pas à la date des faits : la version actuelle est fournie comme telle
+        return [{**current, "role": "current", "as_of": as_of, "not_in_force_at_facts": True}]
+    applicable = {**applicable, "role": "applicable", "as_of": as_of}
+    if applicable["legifrance_id"] == current["legifrance_id"]:
+        return [{**applicable, "unchanged_since_facts": True}]
+    return [applicable, {**current, "role": "current", "as_of": as_of}]
 
 
 async def _search_decisions(query: str, chamber: str | None, limit: int = 4) -> list[dict]:
@@ -349,14 +383,19 @@ async def _search_decisions(query: str, chamber: str | None, limit: int = 4) -> 
     return [d for d in decisions if d and d["text"]]
 
 
-async def gather_french_sources(question: str, *, api_key: str | None, model: str) -> list[dict]:
-    """Articles Légifrance et décisions Judilibre pertinents pour la question.
+async def gather_french_sources(question: str, *, api_key: str | None, model: str,
+                                facts_date_input: str | None = None) -> dict:
+    """Articles Légifrance et décisions Judilibre pertinents pour la question, lus à la date
+    des faits : date saisie par l'utilisateur, sinon déduite de la question par le modèle.
 
-    Ne lève jamais d'exception : une source indisponible est simplement omise,
-    l'analyse continuant avec les autres documents.
+    Retourne {"sources": [...], "facts": {"date", "precision", "origin"} ou None}.
+    Ne lève jamais d'exception : une source indisponible est simplement omise.
     """
+    facts = facts_date(facts_date_input)
+    if facts:
+        facts["origin"] = "saisie"
     if not (PISTE_CLIENT_ID and PISTE_CLIENT_SECRET):
-        return []
+        return {"sources": [], "facts": facts}
 
     refs = extract_article_refs(question)
     keywords = question
@@ -364,6 +403,10 @@ async def gather_french_sources(question: str, *, api_key: str | None, model: st
     if api_key:
         try:
             suggestion = await _suggest_french_refs(question, api_key, model)
+            if not facts:
+                facts = facts_date(suggestion.get("date_faits"), suggestion.get("precision_date"))
+                if facts:
+                    facts["origin"] = "question"
             refs += [r for r in normalize_suggested_refs(suggestion.get("articles")) if r not in refs]
             keywords = str(suggestion.get("jurisprudence") or question)[:200]
             chamber = suggestion.get("chambre") if suggestion.get("chambre") in {
@@ -373,14 +416,15 @@ async def gather_french_sources(question: str, *, api_key: str | None, model: st
             pass
     refs = refs[:8]
 
+    as_of = facts["date"] if facts else None
     results = await asyncio.gather(
-        *[_fetch_article(ref) for ref in refs],
+        *[_fetch_article(ref, as_of) for ref in refs],
         _search_decisions(keywords, chamber),
         return_exceptions=True,
     )
-    articles = [r for r in results[:-1] if isinstance(r, dict)]
+    articles = [source for r in results[:-1] if isinstance(r, list) for source in r]
     decisions = results[-1] if isinstance(results[-1], list) else []
-    return articles + decisions
+    return {"sources": articles + decisions, "facts": facts}
 
 
 # ─── Rubrique « Droit français » : recherche unifiée et fiche article ─────────

@@ -270,6 +270,7 @@ class AnalyzeRequest(BaseModel):
     country_code: str | None = None
     jurisdiction_code: str | None = None
     as_of: str | None = None
+    facts_date: str | None = None  # date des faits (AAAA-MM-JJ) : droit français applicable à cette date
     context_docs: int = 5          # nombre de docs à récupérer pour le contexte
 
 
@@ -819,7 +820,7 @@ async def analyze_question(
             pass  # on continue sans les textes intégraux si erreur
 
     # Droit français : textes officiels Légifrance et décisions Judilibre
-    from baobab.core.french_law import FRENCH_PROMPT_RULES, context_block, is_french_question
+    from baobab.core.french_law import context_block, french_prompt_rules, is_french_question
 
     api_key = os.environ.get("ANTHROPIC_API_KEY", "")
     french = req.corpus in ("all", "fr") and is_french_question(
@@ -830,12 +831,14 @@ async def analyze_question(
         req.question, _re.I,
     ))
     official_sources: list[dict] = []
+    facts: dict | None = None
     if french:
         from baobab.api.routes.legal_fr import gather_french_sources
 
-        official_sources = await gather_french_sources(
-            req.question, api_key=api_key or None, model=ANALYSIS_MODEL
+        gathered = await gather_french_sources(
+            req.question, api_key=api_key or None, model=ANALYSIS_MODEL, facts_date_input=req.facts_date
         )
+        official_sources, facts = gathered["sources"], gathered["facts"]
         if not mentions_africa:
             docs = []  # le corpus africain ne répond pas à une question de droit français
 
@@ -877,7 +880,7 @@ async def analyze_question(
             client = anthropic.AsyncAnthropic(api_key=api_key)
             prompt = _build_prompt(
                 req.question, query_type, context, len(docs) + len(articles) + len(official_sources),
-                extra_rules=FRENCH_PROMPT_RULES if official_sources else "",
+                extra_rules=french_prompt_rules(facts) if official_sources else "",
             )
             # Appel asynchrone : ne bloque plus le serveur pendant la génération.
             # Repli automatique côté API si le modèle décline la demande.
@@ -919,6 +922,7 @@ async def analyze_question(
         "context_articles": articles,
         "official_sources": official_sources,
         "french_law": french,
+        "facts_date": facts,
         "analysis": analysis,
         "fiche": fiche,
         "ai_available": ai_available,

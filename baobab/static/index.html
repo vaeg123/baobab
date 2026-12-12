@@ -3214,6 +3214,10 @@
                 <option value="civil">Droit civil</option>
                 <option value="penal">Droit pénal</option>
               </select>
+              <label title="Droit français : l'analyse applique les articles dans leur version en vigueur à cette date" style="display:flex;align-items:center;gap:6px;font-size:12px;color:var(--sub);white-space:nowrap">
+                Date des faits
+                <input type="date" id="question_facts_date" style="width:auto;padding:6px 8px;font-size:12px;background:var(--bg);border:1px solid var(--border);border-radius:6px;color:var(--text)">
+              </label>
               <button class="btn btn-primary btn-sm" onclick="analyserQuestion()" id="question-btn" style="white-space:nowrap">Analyser →</button>
             </div>
           </div>
@@ -7924,6 +7928,15 @@ function renderProfessionalTrajectory(fiche) {
   </section>`;
 }
 
+function frSourceVersionLabel(s) {
+  const period = s.valid_from ? (s.valid_until && s.valid_until < '2999' ? ` du ${frDate(s.valid_from)} au ${frDate(s.valid_until)}` : ` depuis le ${frDate(s.valid_from)}`) : '';
+  if (s.role === 'applicable') return `<strong>version applicable aux faits</strong>${escHtml(period)}${s.unchanged_since_facts ? ' · inchangée depuis' : ''}`;
+  if (s.role === 'current') return s.not_in_force_at_facts
+    ? `<strong>n’existait pas à la date des faits</strong> · version actuelle${escHtml(period)}`
+    : `version en vigueur aujourd’hui${escHtml(period)} · <strong>différente de celle des faits</strong>`;
+  return escHtml(s.status || '') + (s.valid_from ? ' depuis le ' + escHtml(s.valid_from) : '');
+}
+
 function analyserQuestion() {
   const texte = document.getElementById('legal_question').value.trim();
   const domaine = document.getElementById('question_domain').value;
@@ -7947,6 +7960,8 @@ function analyserQuestion() {
       corpus: domaine === 'cima' ? 'cima' : domaine === 'ohada' ? 'ohada' : domaine === 'ci' ? 'ci' : 'all',
       // Droit français : choisi dans la liste, ou espace d'un cabinet établi en France
       country_code: (domaine.startsWith('fr_') || (!domaine && (state.workspace?.territory || '').toUpperCase() === 'FR')) ? 'FR' : undefined,
+      // Droit français : versions des articles applicables à la date des faits (facultatif)
+      facts_date: document.getElementById('question_facts_date')?.value || undefined,
     })
   })
   .then(async r => {
@@ -7999,7 +8014,7 @@ function analyserQuestion() {
     // Sources officielles françaises (Légifrance, Judilibre) placées en tête
     const official = (data.official_sources || []).map(s => `
       <div class="baobab-source-card">
-        <div class="bsc-meta">${s.source === 'legifrance' ? 'Légifrance · texte officiel' : 'Judilibre · Cour de cassation'}${s.source === 'legifrance' ? ' · ' + escHtml(s.status || '') + (s.valid_from ? ' depuis le ' + escHtml(s.valid_from) : '') : (s.solution ? ' · ' + escHtml(s.solution) : '')}${s.published ? ' · publiée' : ''}</div>
+        <div class="bsc-meta">${s.source === 'legifrance' ? 'Légifrance · texte officiel' : 'Judilibre · Cour de cassation'}${s.source === 'legifrance' ? ' · ' + frSourceVersionLabel(s) : (s.solution ? ' · ' + escHtml(s.solution) : '')}${s.published ? ' · publiée' : ''}</div>
         <div class="bsc-titre">${escHtml(s.ref)}</div>
         <div class="bsc-resume">${escHtml((s.text || '').slice(0, 420))}${(s.text || '').length > 420 ? '…' : ''}</div>
         <div style="display:flex;align-items:center;gap:8px;margin-top:6px">
@@ -8008,6 +8023,14 @@ function analyserQuestion() {
       </div>`).join('');
     const sourceCount = (data.official_sources || []).length + (data.context_docs || []).length;
     const allSources = official + docs;
+    // Droit français : date des faits retenue pour choisir les versions des articles
+    const fd = data.facts_date;
+    const factsBanner = fd && fd.date ? `
+      <div style="margin:1rem 1rem 0;padding:10px 14px;border-left:3px solid var(--gold);background:rgba(191,140,30,0.08);border-radius:6px;font-size:13px;line-height:1.6">
+        <strong>Droit applicable aux faits du ${escHtml(frLongDate(fd.date))}</strong>${fd.precision === 'mois' ? ' (au mois près)' : fd.precision === 'annee' ? ' (à l’année près)' : ''} —
+        ${fd.origin === 'saisie' ? 'date saisie.' : 'date déduite de la question, <strong>à vérifier</strong> ; saisissez la « Date des faits » pour la corriger.'}
+        Les articles cités sont lus dans leur version en vigueur à cette date ; la version actuelle est signalée quand elle diffère.
+      </div>` : '';
 
     const q = data.quota || {};
     const quotaBadge = q.limit != null
@@ -8051,6 +8074,7 @@ function analyserQuestion() {
               'Analyse Doctrinale'
             }</span>
           </div>
+          ${factsBanner}
           ${ficheHtml}
           ${sourcesSection}
           ${quotaBadge}
@@ -8063,6 +8087,7 @@ function analyserQuestion() {
             <span class="baobab-logo-text">BAOBAB</span>
             <span class="baobab-fiche-tag">Analyse Juridique</span>
           </div>
+          ${factsBanner}
           <div class="card-block" style="margin:1rem">
             <div style="white-space:pre-wrap;font-size:13px;line-height:1.8;color:var(--fg)">${escHtml(data.analysis)}</div>
           </div>

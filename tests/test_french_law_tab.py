@@ -226,7 +226,7 @@ def test_analysis_uses_local_article_without_piste(monkeypatch):
         raise AssertionError("Légifrance ne doit pas être appelé")
     monkeypatch.setattr(legal_fr, "_local_versions", local)
     monkeypatch.setattr(legal_fr, "_piste_post", no_piste_post)
-    source = asyncio.run(legal_fr._fetch_article({"code": "travail", "num": "L1234-9"}))
+    [source] = asyncio.run(legal_fr._fetch_article({"code": "travail", "num": "L1234-9"}))
     assert source["ref"] == "Code du travail, art. L1234-9" and source["status"] == "en vigueur"
     assert source["legifrance_id"] == "LEGIARTI000035644154"
 
