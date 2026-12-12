@@ -327,6 +327,8 @@ def legifrance_results(payload: dict) -> list[dict]:
         main = titles[0] if titles else {}
         title = _clean(main.get("title") or item.get("title"))
         text_id = main.get("id") or main.get("cid") or item.get("id")
+        # « LEGITEXT000019014270_19-06-2008 » : le suffixe désigne la version, pas le texte
+        text_id = re.sub(r"_\d{2}-\d{2}-\d{4}$", "", text_id or "") or None
         code_key = code_key_from_title(title)
         extracts = [
             (section, extract)

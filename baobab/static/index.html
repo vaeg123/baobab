@@ -2698,6 +2698,15 @@
   .fr-chrono li.current::before { background: var(--gold); }
   .fr-chrono li.current { color: var(--text); }
   .fr-chrono .when { font-weight: 700; color: var(--text); margin-right: 6px; }
+  .fr-chrono li.k-parlement::before { border-color: #6b7fa8; }
+  .fr-chrono li.k-constitutionnel::before { border-color: #8a5a9e; }
+  .fr-chrono li.k-application::before { border-color: #4f8a5b; }
+  .fr-chrono li.k-vigueur::before { border-color: #c27c1a; border-style: dashed; }
+  .fr-chrono li.k-modification::before, .fr-chrono li.k-abrogation::before { border-color: var(--red); }
+  .fr-art { margin-top: 16px; padding-top: 10px; border-top: 1px dashed var(--border); }
+  .fr-art h4 { margin: 0 0 4px; font-size: 14px; color: var(--gold); }
+  .fr-reader details summary { cursor: pointer; font-size: 13px; font-weight: 700; color: var(--text); margin-top: 18px; }
+  .fr-sched td, .fr-sched th { border-bottom: 1px solid var(--border); padding: 5px 8px; vertical-align: top; text-align: left; }
   .fr-toc a { font-size: 12px; color: var(--gold); margin-right: 14px; text-decoration: none; }
   @media print {
     body.fr-printing * { visibility: hidden !important; }
@@ -9849,6 +9858,7 @@ function frRenderResults(data) {
     if (item.kind === 'decision') return frDecisionCard(item);
     if (item.kind === 'jurisprudence') return frDecisionCard({ ...item, source: 'legifrance', ref: item.title, linkLabel: 'Légifrance ↗', text: [item.date ? frDate(String(item.date).slice(0, 10)) : '', item.text].filter(Boolean).join(' — ') });
     const canOpen = item.kind === 'article' && item.code && item.num;
+    const canRead = item.kind === 'texte' && /^(LEGITEXT|JORFTEXT)\d{12}$/.test(item.id || '');
     return `
     <div style="background:var(--card);border:1px solid var(--border);border-radius:10px;padding:14px 16px;">
       <div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;align-items:baseline">
@@ -9856,6 +9866,7 @@ function frRenderResults(data) {
         <div style="display:flex;gap:10px;align-items:center">
           ${frStatusBadge(item.status)}
           ${canOpen ? `<button onclick="frOpenArticle('${item.code}','${escHtml(item.num)}')" style="font-size:12px;padding:4px 10px;background:var(--gold);color:var(--bg);border:none;border-radius:6px;cursor:pointer">Fiche de l’article</button>` : ''}
+          ${canRead ? `<button onclick="frOpenText('${escHtml(item.id)}')" style="font-size:12px;padding:4px 10px;background:var(--gold);color:var(--bg);border:none;border-radius:6px;cursor:pointer">Lire dans Baobab</button>` : ''}
           ${item.url ? `<a href="${escHtml(item.url)}" target="_blank" rel="noopener" style="font-size:12px;color:var(--gold)">Légifrance ↗</a>` : ''}
         </div>
       </div>
@@ -10047,6 +10058,101 @@ async function frOpenDecision(id, source = 'judilibre') {
       </div>`;
   } catch(e) {
     box.innerHTML = `<div style="color:var(--red);font-size:13px">Erreur : ${escHtml(e.message)}</div>`;
+  }
+}
+
+// ── Liseuse des lois et décrets : lecture rapide, chronologie, texte, application ──
+function frTextEvent(e) {
+  const open = e.id ? ` <a href="#" onclick="frOpenText('${escHtml(e.id)}');return false" style="color:var(--gold);font-size:12px">Ouvrir</a>` : '';
+  return `<li class="k-${escHtml(e.kind || '')} ${e.current ? 'current' : ''}">
+    <span class="when">${escHtml(e.date ? frLongDate(e.date) : 'date inconnue')}</span>
+    <span style="font-size:11px;padding:1px 7px;border-radius:20px;border:1px solid ${e.current ? 'var(--gold)' : 'var(--border)'};color:${e.current ? 'var(--gold)' : 'var(--sub)'}">${escHtml(e.label)}${e.future ? ' — à venir' : ''}</span>
+    ${e.detail ? `<div style="margin-top:3px">${escHtml(e.detail)}${open}</div>` : open}
+  </li>`;
+}
+
+async function frOpenText(id) {
+  const box = document.getElementById('fr-reader');
+  document.getElementById('fr-results').style.display = 'none';
+  document.getElementById('fr-pagination').style.display = 'none';
+  document.getElementById('fr-article').style.display = 'none';
+  box.style.display = 'block';
+  box.innerHTML = '<div style="color:var(--sub);font-size:13px;padding:16px 0">Chargement du texte, de son dossier législatif et de sa chronologie…</div>';
+  box.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  const back = `<button class="fr-noprint" onclick="frCloseReader()" style="font-size:12px;background:none;border:1px solid var(--border);color:var(--sub);border-radius:6px;padding:4px 10px;cursor:pointer">← Retour aux résultats</button>`;
+  try {
+    const r = await fetch(`/api/v1/legal-fr/text?id=${encodeURIComponent(id)}`, { headers: { 'X-User-Token': state.token || '' } });
+    if (!r.ok) {
+      let msg = frErrorMessage(r.status);
+      try { const j = await r.json(); if (r.status === 422 && j.detail) msg = j.detail; } catch(_) {}
+      box.innerHTML = `${back}<div style="color:var(--red);font-size:13px;margin-top:10px">${escHtml(msg)}</div>`; return;
+    }
+    const t = await r.json();
+    frReaderDoc = { ref: t.title, solution: t.jorf ? 'publié au ' + t.jorf : '', ecli: t.nor ? 'NOR ' + t.nor : '' };
+    const decrees = (t.chronology || []).filter(e => e.kind === 'application').length;
+    const quick = [t.title,
+      t.signed ? `${t.nature === 'LOI' ? 'promulguée' : 'signé'} le ${frLongDate(t.signed)}` : '',
+      t.jorf ? `publié au ${t.jorf}` : '',
+      t.state || '',
+      t.article_count ? `${t.article_count} article${t.article_count > 1 ? 's' : ''}` : '',
+      (t.schedule || []).length ? `${decrees} mesure${decrees > 1 ? 's' : ''} d’application publiée${decrees > 1 ? 's' : ''}, ${t.schedule_pending} sans mesure publiée à l’échéancier` : ''].filter(Boolean).join(' — ');
+    const effects = (t.effects || []).map(g => `
+      <details style="margin-top:6px"><summary style="font-weight:600;font-size:13px;margin-top:6px">${escHtml(g.code)} — ${g.items.length} disposition${g.items.length > 1 ? 's' : ''}</summary>
+        <ul style="margin:6px 0 0 18px;font-size:13px;color:var(--sub)">${g.items.map(i => `<li style="margin:3px 0"><strong style="color:var(--text)">${escHtml(i.action)}</strong> : ${escHtml(i.target)}${i.effective ? ` — effet au ${escHtml(frLongDate(i.effective))}` : ''}${i.by_article ? ` <span style="font-size:11px">(art. ${escHtml(i.by_article)} du texte)</span>` : ''}
+          ${g.code_key && i.num ? `<button onclick="frOpenArticle('${escHtml(g.code_key)}','${escHtml(i.num)}')" style="font-size:11px;margin-left:6px;padding:2px 8px;background:none;border:1px solid var(--gold);color:var(--gold);border-radius:6px;cursor:pointer">Fiche art. ${escHtml(i.num)}</button>` : ''}</li>`).join('')}</ul>
+      </details>`).join('');
+    const schedule = (t.schedule || []).length ? `
+      <details><summary>Échéancier des mesures d’application (${t.schedule.length})</summary>
+        <table class="fr-sched" style="width:100%;border-collapse:collapse;font-size:12px;color:var(--sub);margin-top:8px">
+          <tr><th>Article</th><th>Base légale</th><th>Objet</th><th>Mesure</th><th>Effet</th></tr>
+          ${t.schedule.map(m => `<tr><td>${escHtml(m.article)}</td><td>${escHtml(m.basis || '')}</td><td>${escHtml(m.subject)}</td>
+            <td>${m.measure_id ? `<a href="#" onclick="frOpenText('${escHtml(m.measure_id)}');return false" style="color:var(--gold)">${escHtml(m.measure)}</a>` : `<em>${escHtml(m.measure || 'non publiée')}</em>`}</td>
+            <td>${m.in_force ? escHtml(frDate(m.in_force)) : ''}</td></tr>`).join('')}
+        </table></details>` : '';
+    const headings = (t.blocks || []).map((b, i) => ({ ...b, i })).filter(b => b.type === 'heading' && b.level === 1);
+    const toc = headings.length > 1 ? `<div class="fr-toc fr-noprint" style="margin:10px 0 4px;line-height:2">${headings.map(h => `<a href="#" onclick="document.getElementById('fr-blk-${h.i}').scrollIntoView({behavior:'smooth'});return false">${escHtml(h.text.length > 60 ? h.text.slice(0, 60) + '…' : h.text)}</a>`).join('')}</div>` : '';
+    const body = (t.blocks || []).map((b, i) => b.type === 'heading'
+      ? `<div id="fr-blk-${i}" style="margin-top:${b.level === 1 ? 22 : 14}px;font-size:${b.level === 1 ? 13 : 12}px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;color:var(--text)">${escHtml(b.text)}</div>`
+      : `<div class="fr-art" id="fr-blk-${i}"><h4>Article ${escHtml(b.num)} ${b.state ? `<span style="font-size:11px;color:var(--red);font-weight:400">— ${escHtml(b.state)}</span>` : ''}</h4>
+          <p class="fr-reader-text">${frHighlight(b.text, frState.lastQuery)}</p>
+          ${b.modified_by ? `<div style="font-size:12px;color:var(--sub);margin-top:4px">Modifié par ${escHtml(b.modified_by)}${b.modified_on ? `, le ${escHtml(frLongDate(b.modified_on))}` : ''}</div>` : ''}
+          ${b.nota ? `<div style="font-size:12px;color:var(--sub);margin-top:4px;white-space:pre-wrap"><strong>Nota :</strong> ${escHtml(b.nota)}</div>` : ''}</div>`).join('');
+    box.innerHTML = `
+      <div class="fr-reader" style="background:var(--card);border:1px solid var(--gold);border-radius:12px;padding:18px 22px;">
+        <div class="fr-noprint" style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:12px">
+          ${back}
+          <button id="fr-copy-btn" onclick="frCopyRef()" style="font-size:12px;background:none;border:1px solid var(--border);color:var(--sub);border-radius:6px;padding:4px 10px;cursor:pointer">Copier la référence</button>
+          <button onclick="frPrintReader()" style="font-size:12px;background:none;border:1px solid var(--border);color:var(--sub);border-radius:6px;padding:4px 10px;cursor:pointer">Imprimer / PDF</button>
+          <span style="margin-left:auto;display:flex;gap:14px">
+            ${t.consolidated_url ? `<a href="${escHtml(t.consolidated_url)}" target="_blank" rel="noopener" style="font-size:12px;color:var(--gold)">Version consolidée ↗</a>` : ''}
+            ${t.url ? `<a href="${escHtml(t.url)}" target="_blank" rel="noopener" style="font-size:12px;color:var(--gold)">Journal officiel ↗</a>` : ''}
+          </span>
+        </div>
+        <div style="font-size:19px;font-weight:700;color:var(--text)">📜 ${escHtml(t.title)}</div>
+        <div style="font-size:12px;color:var(--sub);margin-top:4px">${[t.nature, t.nor ? 'NOR ' + t.nor : '', t.state, (t.names || []).join(', '), t.version_start && t.consolidated_url ? 'version consolidée en vigueur depuis le ' + frLongDate(t.version_start) : ''].filter(Boolean).map(escHtml).join(' · ')}</div>
+
+        <div style="margin-top:14px;padding:12px 14px;border-left:3px solid var(--gold);background:var(--surface);border-radius:6px">
+          <div style="font-size:11px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--gold)">Lecture rapide</div>
+          <div style="font-size:14px;color:var(--text);margin-top:4px;line-height:1.6">${escHtml(quick)}</div>
+        </div>
+        ${t.notice ? `<div style="margin-top:12px;font-size:13px;color:var(--sub);white-space:pre-wrap;line-height:1.6">${escHtml(t.notice)}</div>` : ''}
+
+        <div style="margin-top:18px;font-size:13px;font-weight:700;color:var(--text)">Chronologie du texte</div>
+        <ol class="fr-chrono">${(t.chronology || []).map(frTextEvent).join('')}</ol>
+
+        ${effects ? `<div style="margin-top:18px;font-size:13px;font-weight:700;color:var(--text)">Ce que le texte modifie</div>${effects}` : ''}
+        ${schedule}
+        ${t.motives ? `<details><summary>Exposé des motifs</summary><p class="fr-reader-text" style="margin-top:8px">${escHtml(t.motives)}</p></details>` : ''}
+        ${t.prep_work ? `<details><summary>Travaux préparatoires</summary><div style="font-size:13px;color:var(--sub);white-space:pre-wrap;line-height:1.6;margin-top:8px">${escHtml(t.prep_work)}</div></details>` : ''}
+
+        <div style="margin-top:22px;font-size:13px;font-weight:700;color:var(--text)">Texte${t.consolidated_url ? ' (version consolidée)' : ''}</div>
+        ${toc}
+        ${t.visa ? `<p class="fr-reader-text" style="margin-top:10px;font-style:italic">${escHtml(t.visa)}</p>` : ''}
+        ${body || '<div style="font-size:13px;color:var(--sub)">Texte indisponible.</div>'}
+        ${t.signers ? `<p class="fr-reader-text" style="margin-top:18px;font-size:14px">${escHtml(t.signers)}</p>` : ''}
+      </div>`;
+  } catch(e) {
+    box.innerHTML = `${back}<div style="color:var(--red);font-size:13px;margin-top:10px">Erreur : ${escHtml(e.message)}</div>`;
   }
 }
 

@@ -43,6 +43,8 @@ from baobab.core.french_law import (
     normalize_suggested_refs,
 )
 from baobab.core.french_decisions import cites, followup_queries, same_case, judilibre_sheet, legifrance_decision_sheet
+from baobab.core.french_texts import text_id as _text_id
+from baobab.core.french_texts import text_sheet
 from baobab.core.french_law import _clean as _clean_text
 from baobab.core.french_law import local_article_sheet, local_article_source, pick_version
 
@@ -694,6 +696,45 @@ async def french_decision(
             catalogue = None
     sheet = judilibre_sheet(decision, _location_names(catalogue))
     sheet["followups"] = await _followups(sheet)
+    return sheet
+
+
+# ─── Liseuse des lois et décrets : texte, chronologie, application ──────────
+
+@router.get("/legal-fr/text")
+async def french_text(
+    id: str = Query(...),
+    x_user_token: str | None = Header(default=None),
+):
+    """Fiche de lecture d'une loi, d'une ordonnance ou d'un décret : texte par articles,
+    chronologie (travaux parlementaires, Conseil constitutionnel, promulgation, publication,
+    entrées en vigueur différées, décrets d'application, modifications, abrogation),
+    dispositions de codes modifiées, échéancier et exposé des motifs."""
+    await require_workspace_service(x_user_token, "legal_fr")
+    clean = _text_id(id)
+    if not clean or len(id) > 40:
+        raise HTTPException(422, "Identifiant de texte invalide.")
+    today = datetime.date.today().isoformat()
+    if clean.startswith("LEGITEXT"):
+        if clean in {c["id"] for c in FRENCH_CODES.values()}:
+            raise HTTPException(422, "Un code s'ouvre article par article (fiche de l'article).")
+        law = await _piste_post(LEGIFRANCE_BASE, "/consult/lawDecree", {"textId": clean, "date": today})
+    else:
+        law = await _piste_post(LEGIFRANCE_BASE, "/consult/jorf", {"textCid": clean})
+    if not isinstance(law, dict) or not (law.get("cid") or law.get("id")):
+        raise HTTPException(404, "Texte introuvable sur Légifrance.")
+    if (law.get("nature") or "").upper() == "CODE":
+        raise HTTPException(422, "Un code s'ouvre article par article (fiche de l'article).")
+    dossier = None
+    dossier_id = next((d.get("id") for d in law.get("dossiersLegislatifs") or [] if isinstance(d, dict) and d.get("id")), None)
+    if dossier_id:
+        try:
+            dossier = await _piste_post(LEGIFRANCE_BASE, "/consult/dossierLegislatif", {"id": dossier_id})
+        except Exception:
+            dossier = None
+    sheet = text_sheet(law, dossier, today=today)
+    if not sheet:
+        raise HTTPException(404, "Texte introuvable sur Légifrance.")
     return sheet
 
 
