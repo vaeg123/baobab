@@ -28,6 +28,9 @@ from baobab.core.analysis_json import parse_analysis_json
 from baobab.core.french_law import (
     FRENCH_CODES,
     JUDILIBRE_CHAMBERS,
+    JUDILIBRE_JURISDICTIONS,
+    JUDILIBRE_LOCATION_CONTEXTS,
+    LEGIFRANCE_CASE_LAW_SCOPES,
     LEGIFRANCE_SCOPES,
     article_modifications,
     article_source,
@@ -111,7 +114,8 @@ async def _piste_get(base: str, path: str, params: dict | None = None) -> Any:
         async with httpx.AsyncClient(timeout=20) as client:
             r = await client.get(
                 f"{base}{path}",
-                params={k: v for k, v in (params or {}).items() if v is not None},
+                # Une liste devient un paramètre répété (jurisdiction=cc&jurisdiction=ca).
+                params={k: v for k, v in (params or {}).items() if v is not None and v != []},
                 headers={"Authorization": f"Bearer {token}", "Accept": "application/json"},
             )
     except httpx.RequestError as exc:
@@ -382,6 +386,95 @@ class UnifiedSearchRequest(BaseModel):
     scope: str | None = None           # périmètre Légifrance ou chambre Judilibre
     page: int = 0
     page_size: int = 10
+    # Judilibre : juridiction (cc, ca, tj, tcom ou « all »), siège, période, tri.
+    jurisdiction: str | None = None
+    location: str | None = None
+    date_start: str | None = None
+    date_end: str | None = None
+    sort: str | None = None            # pertinence (défaut) | date
+
+
+_ISO_DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+_LOCATION_CODE = re.compile(r"^[a-z0-9_]{2,40}$", re.I)
+
+# Juridictions, sièges et volumes de Judilibre : lus en direct, gardés 24 h.
+_JURISDICTIONS_CACHE: dict[str, Any] = {"at": 0.0, "data": None}
+_JURISDICTIONS_TTL = 24 * 3600
+
+
+def _taxonomy_pairs(payload: Any) -> list[dict[str, str]]:
+    """Réponse /taxonomy → [{key, label}] (dictionnaire ou liste selon l'entrée)."""
+    result = (payload or {}).get("result") if isinstance(payload, dict) else None
+    if isinstance(result, dict):
+        return [{"key": str(k), "label": str(v)} for k, v in result.items() if k and v]
+    if isinstance(result, list):
+        pairs = []
+        for entry in result:
+            if isinstance(entry, dict) and entry.get("key"):
+                pairs.append({"key": str(entry["key"]), "label": str(entry.get("value") or entry["key"])})
+            elif isinstance(entry, str):
+                pairs.append({"key": entry, "label": entry})
+        return pairs
+    return []
+
+
+async def _judilibre_catalogue() -> dict[str, Any]:
+    """Juridictions de Judilibre, leurs sièges et le nombre de décisions de chacune."""
+    cached = _JURISDICTIONS_CACHE["data"]
+    if cached and time.time() - _JURISDICTIONS_CACHE["at"] < _JURISDICTIONS_TTL:
+        return cached
+
+    async def safe(path: str, params: dict) -> Any:
+        try:
+            return await _piste_get(JUDILIBRE_BASE, path, params)
+        except Exception:
+            return None
+
+    jurisdictions, stats, chambers, *locations = await asyncio.gather(
+        safe("/taxonomy", {"id": "jurisdiction"}),
+        safe("/stats", {"keys": "jurisdiction"}),
+        safe("/taxonomy", {"id": "chamber", "context_value": "cc"}),
+        *[safe("/taxonomy", {"id": "location", "context_value": ctx}) for ctx in JUDILIBRE_LOCATION_CONTEXTS],
+    )
+    counts: dict[str, int] = {}
+    results = (stats or {}).get("results") or {}
+    for bucket in results.get("aggregated_data") or results.get("aggregated_date") or []:
+        key = (bucket.get("key") or {}).get("jurisdiction")
+        if key:
+            counts[key] = counts.get(key, 0) + int(bucket.get("decisions_count") or 0)
+    pairs = _taxonomy_pairs(jurisdictions) or [{"key": k, "label": v} for k, v in JUDILIBRE_JURISDICTIONS.items()]
+    data = {
+        "judilibre": {
+            "jurisdictions": [{**p, "count": counts.get(p["key"])} for p in pairs],
+            "locations": {ctx: sorted(_taxonomy_pairs(loc), key=lambda p: p["label"])
+                          for ctx, loc in zip(JUDILIBRE_LOCATION_CONTEXTS, locations)},
+            "chambers": _taxonomy_pairs(chambers),
+            "total": results.get("total_decisions"),
+            "min_date": results.get("min_decision_date"),
+            "max_date": results.get("max_decision_date"),
+        },
+        "legifrance": [{"key": key, "label": LEGIFRANCE_SCOPES[key]["label"], "fond": LEGIFRANCE_SCOPES[key]["fond"]}
+                       for key in LEGIFRANCE_CASE_LAW_SCOPES],
+        "complete": all(x is not None for x in (jurisdictions, stats, *locations)),
+    }
+    if data["complete"]:  # ne garder en mémoire qu'une liste complète
+        _JURISDICTIONS_CACHE.update(at=time.time(), data=data)
+    return data
+
+
+def _location_names(catalogue: dict[str, Any] | None) -> dict[str, str]:
+    names: dict[str, str] = {}
+    for pairs in ((catalogue or {}).get("judilibre") or {}).get("locations", {}).values():
+        names.update({p["key"]: p["label"] for p in pairs})
+    return names
+
+
+@router.get("/legal-fr/jurisdictions")
+async def french_jurisdictions(x_user_token: str | None = Header(default=None)):
+    """Juridictions interrogeables : judiciaires (Judilibre, avec sièges et volumes)
+    et autres ordres publiés sur Légifrance (administratif, constitutionnel…)."""
+    await require_workspace_service(x_user_token, "legal_fr")
+    return await _judilibre_catalogue()
 
 
 @router.post("/legal-fr/search")
@@ -395,19 +488,37 @@ async def unified_search(req: UnifiedSearchRequest, x_user_token: str | None = H
     page = max(0, req.page)
 
     if req.source == "judilibre":
+        # Sans juridiction, Judilibre ne renvoie que la Cour de cassation.
+        if req.jurisdiction == "all":
+            jurisdictions = list(JUDILIBRE_JURISDICTIONS)
+        elif req.jurisdiction and re.fullmatch(r"[a-z]{2,6}", req.jurisdiction):
+            jurisdictions = [req.jurisdiction]
+        else:
+            jurisdictions = ["cc"]
+        for value in (req.date_start, req.date_end):
+            if value and not _ISO_DATE.match(value):
+                raise HTTPException(422, "Date invalide (AAAA-MM-JJ).")
+        if req.location and not _LOCATION_CODE.match(req.location):
+            raise HTTPException(422, "Siège de juridiction invalide.")
+        by_date = req.sort == "date"
         payload = await _piste_get(JUDILIBRE_BASE, "/search", {
             "query": query,
             "page": page,
             "page_size": page_size,
-            "sort": "scorepub",
+            "sort": "date" if by_date else "scorepub",
             "order": "desc",
-            "chamber": req.scope if req.scope in JUDILIBRE_CHAMBERS else None,
+            "jurisdiction": jurisdictions,
+            "chamber": req.scope if jurisdictions == ["cc"] and req.scope in JUDILIBRE_CHAMBERS else None,
+            "location": req.location if len(jurisdictions) == 1 and jurisdictions[0] != "cc" else None,
+            "date_start": req.date_start,
+            "date_end": req.date_end,
         })
-        results = [d for d in (decision_source(item) for item in payload.get("results") or []) if d]
+        names = _location_names(_JURISDICTIONS_CACHE["data"])
+        results = [d for d in (decision_source(item, names) for item in payload.get("results") or []) if d]
         for result in results:
             result.update(kind="decision", title=result["ref"])
-        return {"source": "judilibre", "total": payload.get("total") or len(results),
-                "page": page, "results": results}
+        return {"source": "judilibre", "jurisdiction": jurisdictions,
+                "total": payload.get("total") or len(results), "page": page, "results": results}
 
     scope = req.scope if req.scope in LEGIFRANCE_SCOPES else "codes"
     as_of_ms = int(time.time() // 86400 * 86400 * 1000)

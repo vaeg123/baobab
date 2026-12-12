@@ -50,6 +50,17 @@ _PREFIXED_ARTICLE = re.compile(r"\b([LRD])\s?\.?\s?(\d{3,4}(?:-\d+){1,3})\b")
 _NUMERIC_ARTICLE = re.compile(r"\bart(?:icle|\.)?\s+(\d{1,4}(?:-\d+)*)\s+(?:du\s+)?(code\s+[^,.;:?!]+)", re.I)
 
 _JURISDICTIONS = {"cc": "Cass.", "ca": "CA", "tj": "TJ", "tcom": "T. com."}
+
+# Juridictions judiciaires de Judilibre (libellés de repli : la liste réelle
+# est lue en direct par GET /taxonomy?id=jurisdiction).
+JUDILIBRE_JURISDICTIONS = {
+    "cc": "Cour de cassation",
+    "ca": "Cours d'appel",
+    "tj": "Tribunaux judiciaires",
+    "tcom": "Tribunaux de commerce",
+}
+# Juridictions dont Judilibre connaît les sièges (GET /taxonomy?id=location).
+JUDILIBRE_LOCATION_CONTEXTS = ("ca", "tj", "tcom")
 _CHAMBERS = {
     "soc": "soc.", "civ1": "1re civ.", "civ2": "2e civ.", "civ3": "3e civ.",
     "comm": "com.", "cr": "crim.", "mi": "ch. mixte", "pl": "ass. plén.",
@@ -153,12 +164,31 @@ def article_source(code_key: str, payload: dict) -> dict | None:
     }
 
 
-def decision_source(item: dict) -> dict | None:
-    """Met en forme un résultat de recherche Judilibre."""
+def location_label(code: str | None, locations: dict[str, str] | None = None) -> str:
+    """Siège d'une juridiction : « ca_paris » → « Paris » (libellé Judilibre si connu)."""
+    if not code:
+        return ""
+    label = (locations or {}).get(code)
+    if label:
+        # « Cour d'appel de Paris » → « Paris » ; « Tribunal judiciaire de Lyon » → « Lyon »
+        short = re.sub(r"^(cour d['’]appel|tribunal judiciaire|tribunal de commerce|tribunal des activit[ée]s [ée]conomiques)\s+(de\s+la\s+|de\s+l['’]|d['’]|de\s+|du\s+|des\s+)?",
+                       "", label.strip(), flags=re.I)
+        return short or label
+    tail = code.split("_", 1)[1] if "_" in code else ""
+    return tail.replace("_", " ").replace("-", " ").title() if tail and not tail.isdigit() else code
+
+
+def decision_source(item: dict, locations: dict[str, str] | None = None) -> dict | None:
+    """Met en forme un résultat de recherche Judilibre (toutes juridictions)."""
     if not isinstance(item, dict) or not item.get("id"):
         return None
-    jurisdiction = _JURISDICTIONS.get(item.get("jurisdiction") or "", (item.get("jurisdiction") or "").upper())
-    chamber = _CHAMBERS.get(item.get("chamber") or "", item.get("chamber") or "")
+    code = item.get("jurisdiction") or ""
+    jurisdiction = _JURISDICTIONS.get(code, code.upper())
+    if code != "cc":
+        place = location_label(item.get("location"), locations)
+        if place:
+            jurisdiction = f"{jurisdiction} {place}"
+    chamber = _CHAMBERS.get(item.get("chamber") or "", "") if code == "cc" else ""
     number = item.get("number") or ", ".join(item.get("numbers") or [])
     date = item.get("decision_date") or ""
     label = " ".join(part for part in [jurisdiction, chamber] if part)
@@ -174,6 +204,8 @@ def decision_source(item: dict) -> dict | None:
         "solution": item.get("solution"),
         "ecli": item.get("ecli"),
         "published": bool(set(item.get("publication") or []) & {"b", "r", "l"}),
+        "jurisdiction": code,
+        "location": item.get("location"),
         "text": summary,
         "url": f"https://www.courdecassation.fr/decision/{item['id']}",
     }
@@ -213,6 +245,8 @@ _LEGIFRANCE_PATHS = {
     "CETATEXT": "ceta/id",
     "CONSTEXT": "cons/id",
     "KALITEXT": "conv_coll/id",
+    "JUFITEXT": "jufi/id",
+    "CNILTEXT": "cnil/id",
 }
 
 # Périmètres de recherche Légifrance proposés dans la rubrique.
@@ -223,7 +257,16 @@ LEGIFRANCE_SCOPES = {
     "lois": {"fond": "LODA_DATE", "code": None},
     "jorf": {"fond": "JORF", "code": None},
     "conventions": {"fond": "KALI", "code": None},
+    # Jurisprudence publiée sur Légifrance (hors Judilibre).
+    "cetat": {"fond": "CETAT", "code": None, "label": "Conseil d'État, cours administratives d'appel, tribunaux administratifs"},
+    "constit": {"fond": "CONSTIT", "code": None, "label": "Conseil constitutionnel"},
+    "juri": {"fond": "JURI", "code": None, "label": "Jurisprudence judiciaire (fonds Légifrance)"},
+    "jufi": {"fond": "JUFI", "code": None, "label": "Juridictions financières"},
+    "cnil": {"fond": "CNIL", "code": None, "label": "CNIL (délibérations)"},
 }
+
+# Périmètres Légifrance qui sont de la jurisprudence (affichés comme des décisions).
+LEGIFRANCE_CASE_LAW_SCOPES = ("cetat", "constit", "juri", "jufi", "cnil")
 
 JUDILIBRE_CHAMBERS = {"soc", "comm", "civ1", "civ2", "civ3", "cr", "mi", "pl"}
 
@@ -306,12 +349,16 @@ def legifrance_results(payload: dict) -> list[dict]:
         snippets = [item.get("text") or ""] + [
             value for _, extract in extracts for value in extract.get("values") or []
         ] + [value for extract in item.get("extracts") or [] for value in extract.get("values") or []]
+        raw_date = item.get("date") or item.get("datePublication") or item.get("dateSignature") or item.get("dateDecision")
+        if isinstance(raw_date, (int, float)) or (isinstance(raw_date, str) and raw_date.isdigit()):
+            raw_date = _iso_from_ms(raw_date)
+        case_law = (text_id or "")[:8] in {"JURITEXT", "CETATEXT", "CONSTEXT", "JUFITEXT", "CNILTEXT"}
         results.append({
-            "kind": "texte",
+            "kind": "jurisprudence" if case_law else "texte",
             "title": title or "Texte",
             "subtitle": _clean(item.get("nature") or main.get("nature")),
             "text": _clean(" … ".join(v for v in snippets if v))[:800],
-            "date": item.get("date") or item.get("datePublication") or item.get("dateSignature"),
+            "date": raw_date,
             "status": _STATUS_LABELS.get(item.get("etat") or main.get("etat") or ""),
             "url": legifrance_url(text_id),
             "id": text_id,

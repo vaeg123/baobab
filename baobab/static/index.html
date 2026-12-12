@@ -4838,26 +4838,37 @@
           <div style="display:flex;background:var(--card);border:1px solid var(--border);border-radius:8px;overflow:hidden;">
             <button onclick="frSetSource('judilibre',this)" id="fr-btn-judi"
               style="padding:8px 16px;font-size:13px;font-weight:600;background:var(--gold);color:var(--bg);border:none;cursor:pointer;">
-              ⚖️ Judilibre
+              ⚖️ Jurisprudence
             </button>
             <button onclick="frSetSource('legifrance',this)" id="fr-btn-legi"
               style="padding:8px 16px;font-size:13px;font-weight:500;color:var(--sub);border:none;background:transparent;cursor:pointer;">
-              📜 Légifrance
+              📜 Textes
             </button>
           </div>
           <input id="fr-query" placeholder="Rechercher une notion, une décision, un article…"
             style="flex:1;min-width:220px;padding:10px 14px;background:var(--card);border:1px solid var(--border);border-radius:8px;color:var(--text);font-size:13px;outline:none;"
             onkeydown="if(event.key==='Enter')frSearch()" />
-          <select id="fr-type" style="padding:10px 12px;background:var(--card);border:1px solid var(--border);border-radius:8px;color:var(--sub);font-size:13px;"></select>
+          <select id="fr-type" style="width:auto;flex:0 1 380px;min-width:200px;padding:10px 12px;background:var(--card);border:1px solid var(--border);border-radius:8px;color:var(--sub);font-size:13px;"></select>
           <button onclick="frSearch()"
             style="padding:10px 20px;background:var(--gold);color:var(--bg);border:none;border-radius:8px;font-weight:600;font-size:13px;cursor:pointer;">
             Rechercher
           </button>
         </div>
 
+        <!-- Filtres de jurisprudence : chambre ou siège, période, tri -->
+        <div id="fr-juri-filters" style="display:flex;gap:10px;margin:-6px 0 14px;flex-wrap:wrap;align-items:center;font-size:12px;color:var(--sub)">
+          <select id="fr-sub" style="width:auto;padding:8px 10px;background:var(--card);border:1px solid var(--border);border-radius:8px;color:var(--sub);font-size:12px;max-width:320px"></select>
+          <label style="display:flex;align-items:center;gap:6px">du <input id="fr-from" type="date" style="padding:6px 8px;background:var(--card);border:1px solid var(--border);border-radius:8px;color:var(--text);font-size:12px"></label>
+          <label style="display:flex;align-items:center;gap:6px">au <input id="fr-to" type="date" style="padding:6px 8px;background:var(--card);border:1px solid var(--border);border-radius:8px;color:var(--text);font-size:12px"></label>
+          <select id="fr-sort" style="width:auto;padding:8px 10px;background:var(--card);border:1px solid var(--border);border-radius:8px;color:var(--sub);font-size:12px">
+            <option value="">Tri : pertinence</option><option value="date">Tri : plus récentes d’abord</option>
+          </select>
+          <span id="fr-juri-info" style="flex-basis:100%;font-size:11px;color:var(--sub)"></span>
+        </div>
+
         <!-- Résultats -->
         <div id="fr-results" style="display:flex;flex-direction:column;gap:10px;min-height:80px;">
-          <div style="color:var(--sub);font-size:13px;padding:20px 0;">Recherchez une notion, un article (ex. « L1234-9 ») ou une décision. Les arrêts publiés au Bulletin apparaissent en premier.</div>
+          <div style="color:var(--sub);font-size:13px;padding:20px 0;">Recherchez une notion, un article (ex. « L1234-9 ») ou une décision, dans toutes les juridictions : Cour de cassation, cours d’appel, tribunaux, Conseil d’État, Conseil constitutionnel… Les arrêts publiés au Bulletin apparaissent en premier.</div>
         </div>
         <div id="fr-article" style="display:none;margin-top:6px;"></div>
 
@@ -9603,12 +9614,26 @@ async function frLoadStatus() {
   } catch(e) {}
 }
 
-const FR_SCOPES = {
-  judilibre: [
+const FR_CHAMBERS = [
     ['', 'Toutes chambres'], ['soc', 'Chambre sociale'], ['comm', 'Chambre commerciale'],
     ['civ1', '1re chambre civile'], ['civ2', '2e chambre civile'], ['civ3', '3e chambre civile'],
     ['cr', 'Chambre criminelle'], ['mi', 'Chambre mixte'], ['pl', 'Assemblée plénière'],
-  ],
+];
+// Juridictions : ordre judiciaire (Judilibre) puis autres ordres publiés sur Légifrance.
+// Libellés de repli : la liste réelle et les volumes viennent de /legal-fr/jurisdictions.
+const FR_JURIS_JUDICIAIRE = [
+  ['cc', 'Cour de cassation'], ['ca', 'Cours d’appel'], ['tj', 'Tribunaux judiciaires'],
+  ['tcom', 'Tribunaux de commerce'], ['all', 'Toutes les juridictions judiciaires'],
+];
+const FR_JURIS_LEGIFRANCE = [
+  ['cetat', 'Conseil d’État, cours administratives d’appel, tribunaux administratifs'],
+  ['constit', 'Conseil constitutionnel'], ['juri', 'Jurisprudence judiciaire (fonds Légifrance)'],
+  ['jufi', 'Juridictions financières'], ['cnil', 'CNIL (délibérations)'],
+];
+const FR_JURIS_LF_KEYS = FR_JURIS_LEGIFRANCE.map(([k]) => k);
+let frCatalogue = null;
+
+const FR_SCOPES = {
   legifrance: [
     ['code_travail', 'Code du travail'], ['code_commerce', 'Code de commerce'], ['codes', 'Tous les codes'],
     ['lois', 'Lois et décrets'], ['jorf', 'Journal officiel'], ['conventions', 'Conventions collectives'],
@@ -9621,7 +9646,58 @@ const FR_CODE_KEYS = { 'Code du travail': 'travail', 'Code de commerce': 'commer
 function frFillScopes() {
   const sel = document.getElementById('fr-type');
   if (!sel) return;
-  sel.innerHTML = FR_SCOPES[frState.source].map(([v, l]) => `<option value="${v}">${l}</option>`).join('');
+  const filters = document.getElementById('fr-juri-filters');
+  if (frState.source !== 'judilibre') {
+    sel.innerHTML = FR_SCOPES[frState.source].map(([v, l]) => `<option value="${v}">${l}</option>`).join('');
+    if (filters) filters.style.display = 'none';
+    return;
+  }
+  const counts = {};
+  (frCatalogue?.judilibre?.jurisdictions || []).forEach(j => { counts[j.key] = j.count; });
+  const label = (k, l) => counts[k] ? `${l} — ${Number(counts[k]).toLocaleString('fr-FR')} décisions` : l;
+  const judiciaire = FR_JURIS_JUDICIAIRE.map(([k, l]) => `<option value="${k}">${escHtml(label(k, l))}</option>`).join('');
+  const others = FR_JURIS_LEGIFRANCE.map(([k, l]) => `<option value="${k}">${escHtml(l)}</option>`).join('');
+  const current = sel.value;
+  sel.innerHTML = `<optgroup label="Ordre judiciaire — Judilibre">${judiciaire}</optgroup>`
+    + `<optgroup label="Autres juridictions — Légifrance">${others}</optgroup>`;
+  if (current && [...sel.options].some(o => o.value === current)) sel.value = current;
+  sel.onchange = frFillSub;
+  if (filters) filters.style.display = 'flex';
+  frFillSub();
+}
+
+// Second filtre selon la juridiction : chambre (Cour de cassation) ou siège (cour, tribunal).
+function frFillSub() {
+  const jur = document.getElementById('fr-type').value;
+  const sub = document.getElementById('fr-sub');
+  const judilibre = !FR_JURIS_LF_KEYS.includes(jur);
+  // Dates et tri : propres à Judilibre (masqués pour les fonds Légifrance).
+  const show = judilibre ? '' : 'none';
+  document.getElementById('fr-from').parentElement.style.display = show;
+  document.getElementById('fr-to').parentElement.style.display = show;
+  document.getElementById('fr-sort').style.display = show;
+  let options = null;
+  if (jur === 'cc') options = FR_CHAMBERS;
+  else if (['ca', 'tj', 'tcom'].includes(jur)) {
+    const places = frCatalogue?.judilibre?.locations?.[jur] || [];
+    const all = { ca: 'Toutes les cours d’appel', tj: 'Tous les tribunaux judiciaires', tcom: 'Tous les tribunaux de commerce' }[jur];
+    options = [['', all], ...places.map(p => [p.key, p.label])];
+  }
+  sub.style.display = options ? '' : 'none';
+  sub.innerHTML = (options || []).map(([v, l]) => `<option value="${escHtml(v)}">${escHtml(l)}</option>`).join('');
+  const info = document.getElementById('fr-juri-info');
+  const j = frCatalogue?.judilibre;
+  info.textContent = !judilibre
+    ? 'Source : Légifrance. Les filtres de date et de tri ne s’appliquent pas à ce fonds.'
+    : j?.total ? `Judilibre : ${Number(j.total).toLocaleString('fr-FR')} décisions, du ${frDate(j.min_date)} au ${frDate(j.max_date)}.` : '';
+}
+
+async function frLoadCatalogue() {
+  if (frCatalogue) return;
+  try {
+    const r = await fetch('/api/v1/legal-fr/jurisdictions', { headers: { 'X-User-Token': state.token || '' } });
+    if (r.ok) { frCatalogue = await r.json(); if (frState.source === 'judilibre') frFillScopes(); }
+  } catch(e) {}
 }
 
 function frSetSource(src, btn) {
@@ -9674,7 +9750,18 @@ async function frSearch(resetPage = true) {
 
   box.innerHTML = '<div style="color:var(--sub);font-size:13px;padding:16px 0">Recherche en cours…</div>';
   try {
-    const body = { query, source: frState.source, scope: document.getElementById('fr-type').value || null, page: frState.page, page_size: 10 };
+    let body = { query, source: frState.source, scope: document.getElementById('fr-type').value || null, page: frState.page, page_size: 10 };
+    if (frState.source === 'judilibre') {
+      const jur = document.getElementById('fr-type').value || 'cc';
+      const sub = document.getElementById('fr-sub').value || null;
+      body = FR_JURIS_LF_KEYS.includes(jur)
+        ? { query, source: 'legifrance', scope: jur, page: frState.page, page_size: 10 }
+        : { query, source: 'judilibre', jurisdiction: jur, scope: jur === 'cc' ? sub : null,
+            location: jur !== 'cc' && jur !== 'all' ? sub : null,
+            date_start: document.getElementById('fr-from').value || null,
+            date_end: document.getElementById('fr-to').value || null,
+            sort: document.getElementById('fr-sort').value || null, page: frState.page, page_size: 10 };
+    }
     const r = await fetch('/api/v1/legal-fr/search', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-User-Token': state.token || '' }, body: JSON.stringify(body) });
     if (!r.ok) {
       box.innerHTML = `<div style="color:var(--red);font-size:13px">${frErrorMessage(r.status)}</div>`;
@@ -9707,7 +9794,7 @@ function frDecisionCard(d) {
     <div style="background:var(--card);border:1px solid var(--border);border-radius:10px;padding:14px 16px;">
       <div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;align-items:baseline">
         <div style="font-size:14px;font-weight:600;color:var(--text)">⚖️ ${escHtml(d.ref || d.title || 'Décision')}</div>
-        ${d.url ? `<a href="${escHtml(d.url)}" target="_blank" rel="noopener" style="font-size:12px;color:var(--gold)">Lire la décision ↗</a>` : ''}
+        ${d.url ? `<a href="${escHtml(d.url)}" target="_blank" rel="noopener" style="font-size:12px;color:var(--gold)">${escHtml(d.linkLabel || 'Lire la décision ↗')}</a>` : ''}
       </div>
       ${tags ? `<div style="margin-top:4px">${tags}</div>` : ''}
       ${d.ecli ? `<div style="font-size:11px;color:var(--sub);margin-top:2px">${escHtml(d.ecli)}</div>` : ''}
@@ -9729,6 +9816,7 @@ function frRenderResults(data) {
 
   box.innerHTML = items.map(item => {
     if (item.kind === 'decision') return frDecisionCard(item);
+    if (item.kind === 'jurisprudence') return frDecisionCard({ ...item, ref: item.title, linkLabel: 'Lire sur Légifrance ↗', text: [item.date ? frDate(String(item.date).slice(0, 10)) : '', item.text].filter(Boolean).join(' — ') });
     const canOpen = item.kind === 'article' && item.code && item.num;
     return `
     <div style="background:var(--card);border:1px solid var(--border);border-radius:10px;padding:14px 16px;">
@@ -10052,7 +10140,7 @@ function cmRenderCurrent() {
   const _prev = window.switchTab;
   window.switchTab = function(name) {
     _prev(name);
-    if (name === 'droit-fr') { frLoadStatus(); if (!document.getElementById('fr-type').options.length) frFillScopes(); }
+    if (name === 'droit-fr') { frLoadStatus(); if (!document.getElementById('fr-type').options.length) frFillScopes(); frLoadCatalogue(); }
     if (name === 'droit-cm') cmLoadSpace();
   };
 })();

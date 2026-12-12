@@ -229,3 +229,108 @@ def test_analysis_uses_local_article_without_piste(monkeypatch):
     source = asyncio.run(legal_fr._fetch_article({"code": "travail", "num": "L1234-9"}))
     assert source["ref"] == "Code du travail, art. L1234-9" and source["status"] == "en vigueur"
     assert source["legifrance_id"] == "LEGIARTI000035644154"
+
+
+# ─── Toutes juridictions (2026-12-12) ─────────────────────────────────────────
+
+CA_DECISION = {"id": "ca1", "jurisdiction": "ca", "location": "ca_paris", "chamber": "c06",
+               "number": "21/01234", "decision_date": "2024-05-02", "solution": "infirmation"}
+
+
+def test_decision_source_names_the_court_of_appeal():
+    from baobab.core.french_law import decision_source, location_label
+    d = decision_source(CA_DECISION, {"ca_paris": "Cour d'appel de Paris"})
+    assert d["ref"] == "CA Paris, 2024-05-02, n° 21/01234"
+    assert d["jurisdiction"] == "ca" and d["location"] == "ca_paris"
+    # Sans liste des sièges, le code reste lisible.
+    assert decision_source(CA_DECISION)["ref"] == "CA Paris, 2024-05-02, n° 21/01234"
+    assert location_label("tj75056", {"tj75056": "Tribunal judiciaire de Paris"}) == "Paris"
+    assert location_label("tj75056") == "tj75056"
+
+
+def test_judilibre_search_defaults_to_cour_de_cassation(client, monkeypatch):
+    seen = {}
+    async def fake_get(base, path, params=None):
+        seen.update(params)
+        return {"total": 1, "results": [DECISION]}
+    monkeypatch.setattr(legal_fr, "_piste_get", fake_get)
+    r = client.post("/api/v1/legal-fr/search", json={"query": "bail", "source": "judilibre"})
+    assert r.status_code == 200
+    assert seen["jurisdiction"] == ["cc"] and seen["location"] is None
+
+
+def test_judilibre_search_all_jurisdictions_with_period_and_date_sort(client, monkeypatch):
+    seen = {}
+    async def fake_get(base, path, params=None):
+        seen.update(params)
+        return {"total": 2, "results": [DECISION, CA_DECISION]}
+    monkeypatch.setattr(legal_fr, "_piste_get", fake_get)
+    r = client.post("/api/v1/legal-fr/search", json={
+        "query": "bail commercial", "source": "judilibre", "jurisdiction": "all", "scope": "soc",
+        "date_start": "2023-01-01", "date_end": "2024-12-31", "sort": "date"})
+    assert r.status_code == 200
+    assert seen["jurisdiction"] == ["cc", "ca", "tj", "tcom"]
+    assert seen["chamber"] is None  # la chambre ne vaut que pour la seule Cour de cassation
+    assert seen["sort"] == "date" and seen["date_start"] == "2023-01-01"
+    assert [x["jurisdiction"] for x in r.json()["results"]] == ["cc", "ca"]
+
+
+def test_judilibre_search_one_court_of_appeal(client, monkeypatch):
+    seen = {}
+    async def fake_get(base, path, params=None):
+        seen.update(params)
+        return {"total": 1, "results": [CA_DECISION]}
+    monkeypatch.setattr(legal_fr, "_piste_get", fake_get)
+    r = client.post("/api/v1/legal-fr/search", json={"query": "bail", "source": "judilibre",
+                                                      "jurisdiction": "ca", "location": "ca_paris"})
+    assert r.status_code == 200
+    assert seen["jurisdiction"] == ["ca"] and seen["location"] == "ca_paris"
+
+
+def test_judilibre_search_rejects_bad_filters(client):
+    bad_date = client.post("/api/v1/legal-fr/search", json={"query": "bail", "source": "judilibre", "date_start": "2023"})
+    bad_place = client.post("/api/v1/legal-fr/search", json={"query": "bail", "source": "judilibre",
+                                                             "jurisdiction": "ca", "location": "../x"})
+    assert bad_date.status_code == 422 and bad_place.status_code == 422
+
+
+def test_case_law_scopes_query_the_right_legifrance_funds():
+    for scope, fond in {"cetat": "CETAT", "constit": "CONSTIT", "juri": "JURI", "jufi": "JUFI", "cnil": "CNIL"}.items():
+        body = legifrance_search_body("responsabilité", scope, 0, 10, "TOUS_LES_MOTS_DANS_UN_CHAMP", 0)
+        assert body["fond"] == fond and body["recherche"]["filtres"] == []
+    payload = {"results": [{"titles": [{"id": "CETATEXT000046312345",
+                                        "title": "Conseil d'État, 5ème chambre, 12/12/2024, 476543"}],
+                            "date": 1733961600000, "text": "responsabilité de l'État"}]}
+    result = legifrance_results(payload)[0]
+    assert result["kind"] == "jurisprudence" and result["date"] == "2024-12-12"
+    assert result["url"] == "https://www.legifrance.gouv.fr/ceta/id/CETATEXT000046312345"
+
+
+def test_jurisdictions_catalogue_reads_judilibre_and_lists_other_orders(client, monkeypatch):
+    legal_fr._JURISDICTIONS_CACHE.update(at=0.0, data=None)
+    calls = []
+    async def fake_get(base, path, params=None):
+        calls.append((path, params.get("id"), params.get("context_value")))
+        if path == "/stats":
+            return {"results": {"total_decisions": 10, "min_decision_date": "1860-08-01", "max_decision_date": "2026-12-10",
+                                "aggregated_data": [{"key": {"jurisdiction": "cc"}, "decisions_count": 7},
+                                                    {"key": {"jurisdiction": "ca"}, "decisions_count": 3}]}}
+        if params.get("id") == "jurisdiction":
+            return {"id": "jurisdiction", "result": {"cc": "Cour de cassation", "ca": "Cour d'appel"}}
+        if params.get("id") == "location" and params.get("context_value") == "ca":
+            return {"id": "location", "result": {"ca_rennes": "Cour d'appel de Rennes", "ca_paris": "Cour d'appel de Paris"}}
+        return {"id": params.get("id"), "result": {}}
+    monkeypatch.setattr(legal_fr, "_piste_get", fake_get)
+    r = client.get("/api/v1/legal-fr/jurisdictions")
+    assert r.status_code == 200
+    d = r.json()
+    assert d["judilibre"]["jurisdictions"] == [{"key": "cc", "label": "Cour de cassation", "count": 7},
+                                               {"key": "ca", "label": "Cour d'appel", "count": 3}]
+    assert [p["key"] for p in d["judilibre"]["locations"]["ca"]] == ["ca_paris", "ca_rennes"]
+    assert {x["fond"] for x in d["legifrance"]} == {"CETAT", "CONSTIT", "JURI", "JUFI", "CNIL"}
+    assert d["complete"] is True
+    # Deuxième appel : servi par le cache, aucun appel PISTE.
+    n = len(calls)
+    client.get("/api/v1/legal-fr/jurisdictions")
+    assert len(calls) == n
+    legal_fr._JURISDICTIONS_CACHE.update(at=0.0, data=None)
