@@ -52,6 +52,7 @@ from baobab.core.french_decisions import cites, followup_queries, same_case, jud
 from baobab.core.french_texts import text_id as _text_id
 from baobab.core.french_texts import text_sheet
 from baobab.core.french_law import _clean as _clean_text
+from baobab.core.french_law import _fold as _fold_text
 from baobab.core.french_law import local_article_sheet, local_article_source, pick_version
 
 router = APIRouter(tags=["droit-français"])
@@ -488,30 +489,60 @@ async def _legifrance_decisions(query: str, scope: str, limit: int) -> list[dict
     return [d for d in read_all if isinstance(d, dict)]
 
 
+_STOPWORDS = {"dans", "pour", "avec", "sans", "sont", "leur", "cette", "entre", "apres", "avant",
+              "selon", "quel", "quelle", "quels", "quelles", "droit", "article", "code"}
+
+
+def _keyword_roots(keywords: str) -> list[str]:
+    """Racines des mots-clés significatifs (6 premières lettres, sans accents)."""
+    words = re.findall(r"[a-z]{4,}", _fold_text(keywords))
+    return list(dict.fromkeys(w[:6] for w in words if w not in _STOPWORDS))
+
+
+def _on_topic(decision: dict, roots: list[str]) -> bool:
+    """Une décision repêchée par une recherche large (formation solennelle, Bulletin, cour d'appel)
+    n'est gardée que si son résumé contient la plupart des mots-clés de la question."""
+    if not roots:
+        return True
+    text = _fold_text(f"{decision.get('text', '')} {decision.get('ref', '')}")
+    found = sum(1 for root in roots if root in text)
+    return found >= max(2, (len(roots) + 1) // 2) if len(roots) > 1 else found == 1
+
+
 async def _gather_decisions(keywords: str, chamber: str | None, courts: list[str]) -> list[dict]:
     """Jurisprudence pour l'analyse, en parallèle : formations solennelles de la Cour de cassation
     (chambre mixte, assemblée plénière), arrêts publiés au Bulletin, arrêts les plus proches de la
     question, puis, si utiles, cours d'appel, Conseil d'État et Conseil constitutionnel."""
     searches = [
-        _search_decisions(keywords, ["mi", "pl"], 2, operator="and"),
-        _search_decisions(keywords, chamber, 3, operator="and", publication=["b"]),
-        _search_decisions(keywords, chamber, 4),
+        _search_decisions(keywords, ["mi", "pl"], 4, operator="and"),
+        _search_decisions(keywords, chamber, 5, operator="and", publication=["b"]),
+        _search_decisions(keywords, chamber, 5),
     ]
+    # rang de chaque recherche : 0 solennelle, 1 Bulletin, 2 la plus proche (gardée telle quelle)…
+    broad = {0, 1, 5}
     if "ce" in courts:
         searches.append(_legifrance_decisions(keywords, "cetat", 2))
     if "constit" in courts:
         searches.append(_legifrance_decisions(keywords, "constit", 1))
     if "ca" in courts:
-        searches.append(_search_decisions(keywords, None, 2, operator="and", jurisdiction="ca"))
+        searches.append(_search_decisions(keywords, None, 4, operator="and", jurisdiction="ca"))
+        broad.add(len(searches) - 1)
     groups = await asyncio.gather(*searches, return_exceptions=True)
+    roots = _keyword_roots(keywords)
+    caps = {0: 2, 1: 3, 2: 4}
     decisions: list[dict] = []
     seen: set[str] = set()
-    for group in groups:
+    for rank, group in enumerate(groups):
+        kept = 0
         for decision in group if isinstance(group, list) else []:
-            if decision["id"] not in seen:
-                seen.add(decision["id"])
-                decisions.append(decision)
-    return decisions[:9]
+            if decision["id"] in seen or (rank in broad and not _on_topic(decision, roots)):
+                continue
+            if kept >= caps.get(rank, 2):
+                break
+            seen.add(decision["id"])
+            decisions.append(decision)
+            kept += 1
+    return decisions[:10]
 
 
 async def gather_french_sources(question: str, *, api_key: str | None, model: str,

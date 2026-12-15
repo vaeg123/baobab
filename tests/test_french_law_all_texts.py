@@ -170,10 +170,10 @@ def test_fetch_code_article_falls_back_on_search(monkeypatch):
     assert calls == ["/consult/getArticleWithIdAndNum", "/search", "/consult/getArticle"]
 
 
-def _judilibre(id_, chamber="soc", publication=()):
+def _judilibre(id_, chamber="soc", publication=(), summary="Le délai butoir de l'action en garantie des vices cachés court de la vente."):
     return {"id": id_, "jurisdiction": "cc", "chamber": chamber, "number": "21-15.809",
             "decision_date": "2023-07-21", "solution": "rejet", "publication": list(publication),
-            "summary": f"résumé {id_}"}
+            "summary": f"{summary} ({id_})"}
 
 
 def test_case_law_favours_solemn_and_published_decisions(monkeypatch):
@@ -241,3 +241,19 @@ def test_unverified_citations_flag_only_what_no_source_supports():
     assert unverified_citations(answer, sources) == [
         "art. 910-3", "art. L221-24", "n° 21-12.345", "n° 18/19578", "CE n° 473640"]
     assert unverified_citations("Selon l'article 908.", sources) == []
+
+
+def test_broad_searches_keep_only_decisions_on_the_question(monkeypatch):
+    off_topic = "Le licenciement d'une salariée pour port du voile dans une crèche est justifié."
+
+    async def fake_get(base, path, params):
+        if params["chamber"] == ["mi", "pl"]:
+            return {"results": [_judilibre("baby-loup", "pl", "b", off_topic), _judilibre("mixte", "mi", "b")]}
+        if params.get("publication") == ["b"]:
+            return {"results": [_judilibre("hors-sujet", "soc", "b", off_topic)]}
+        # la recherche la plus proche est gardée telle quelle
+        return {"results": [_judilibre("proche", "civ1", summary="Autre formulation sans les mots.")]}
+
+    monkeypatch.setattr(legal_fr, "_piste_get", fake_get)
+    decisions = asyncio.run(legal_fr._gather_decisions("vice caché délai butoir", "civ1", []))
+    assert [d["id"] for d in decisions] == ["mixte", "proche"]
