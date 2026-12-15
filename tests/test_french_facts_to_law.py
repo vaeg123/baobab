@@ -245,7 +245,18 @@ def _fake_suggest_client(monkeypatch, behaviours, calls):
     monkeypatch.setitem(sys.modules, "anthropic", types.SimpleNamespace(AsyncAnthropic=_Client))
 
 
+def test_reference_choice_uses_the_analysis_model_by_default(monkeypatch):
+    # essai Haiku retiré le 2026-12-15 (article 9-1 du code de procédure pénale manqué)
+    assert legal_fr.SUGGEST_MODEL is None
+    calls = []
+    _fake_suggest_client(monkeypatch, ['{"articles": [{"code": "civil", "num": "1641"}], "jurisprudence": "vices cachés"}'], calls)
+    result = asyncio.run(legal_fr._suggest_french_refs("Vices cachés ?", "k", "claude-sonnet-5-5"))
+    assert result["articles"][0]["num"] == "1641"
+    assert [c["model"] for c in calls] == ["claude-sonnet-5-5"] and calls[0]["fallbacks"] == "default"
+
+
 def test_reference_choice_uses_the_fast_model_first(monkeypatch):
+    monkeypatch.setattr(legal_fr, "SUGGEST_MODEL", "claude-haiku-5-5")
     calls = []
     _fake_suggest_client(monkeypatch, ['{"articles": [{"code": "civil", "num": "1641"}], "jurisprudence": "vices cachés"}'], calls)
     result = asyncio.run(legal_fr._suggest_french_refs("Vices cachés ?", "k", "claude-sonnet-5-5"))
@@ -255,6 +266,7 @@ def test_reference_choice_uses_the_fast_model_first(monkeypatch):
 
 
 def test_reference_choice_falls_back_to_the_analysis_model(monkeypatch):
+    monkeypatch.setattr(legal_fr, "SUGGEST_MODEL", "claude-haiku-5-5")
     good = '{"articles": [{"code": "civil", "num": "1641"}], "jurisprudence": "vices cachés"}'
     for first in ("refusal", RuntimeError("panne"), "réponse sans JSON"):
         calls = []
@@ -263,3 +275,27 @@ def test_reference_choice_falls_back_to_the_analysis_model(monkeypatch):
         assert result["jurisprudence"] == "vices cachés"
         assert [c["model"] for c in calls] == [legal_fr.SUGGEST_MODEL, "claude-sonnet-5-5"]
         assert calls[1]["fallbacks"] == "default"
+
+
+def test_source_reading_is_bounded_in_time(monkeypatch):
+    """Un article lent (Légifrance ralenti) est omis au bout du délai ; les autres sources restent."""
+    monkeypatch.setattr(legal_fr, "PISTE_CLIENT_ID", "id")
+    monkeypatch.setattr(legal_fr, "PISTE_CLIENT_SECRET", "secret")
+    monkeypatch.setattr(legal_fr, "SOURCES_BUDGET_SECONDS", 0.2)
+
+    async def suggest(question, api_key, model):
+        return {"articles": [{"code": "civil", "num": "1641"}, {"code": "civil", "num": "1648"}], "jurisprudence": "vices"}
+
+    async def fetch(ref, as_of=None):
+        if ref["num"] == "1648":
+            await asyncio.sleep(5)
+        return [{"source": "legifrance", "ref": f"Code civil, art. {ref['num']}"}]
+
+    async def decisions(*args):
+        return [{"source": "judilibre", "ref": "Cass. 1re civ."}]
+
+    monkeypatch.setattr(legal_fr, "_suggest_french_refs", suggest)
+    monkeypatch.setattr(legal_fr, "_fetch_article", fetch)
+    monkeypatch.setattr(legal_fr, "_gather_decisions", decisions)
+    result = asyncio.run(legal_fr.gather_french_sources("Vices cachés ?", api_key="k", model="m"))
+    assert [s["ref"] for s in result["sources"]] == ["Code civil, art. 1641", "Cass. 1re civ."]

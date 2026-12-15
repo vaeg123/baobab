@@ -13,6 +13,7 @@ Sécurité : les credentials PISTE restent côté serveur.
 """
 
 import asyncio
+import json
 import logging
 import datetime
 from collections import OrderedDict
@@ -316,9 +317,10 @@ Question : {question}"""
 _CODES_FOR_PROMPT = ", ".join(f"{key} ({code['titre']})" for key, code in FRENCH_CODES.items())
 
 
-# Choix des textes par un modèle rapide (lot C, 2026-12-15) ; Haiku n'a pas de repli côté serveur :
-# en cas de refus, d'erreur ou de réponse vide, le modèle de l'analyse reprend la demande.
-SUGGEST_MODEL = "claude-haiku-5-5"
+# Choix des textes par un modèle rapide : essayé le 2026-12-15 avec claude-haiku-5-5, retiré le même jour
+# (abus de biens sociaux : article 9-1 du code de procédure pénale manqué, prescription mal appliquée).
+# None : le modèle de l'analyse choisit seul les textes.
+SUGGEST_MODEL: str | None = None
 
 
 async def _suggest_french_refs(question: str, api_key: str, model: str) -> dict:
@@ -329,6 +331,8 @@ async def _suggest_french_refs(question: str, api_key: str, model: str) -> dict:
     client = anthropic.AsyncAnthropic(api_key=api_key)
     content = _SUGGEST_PROMPT.format(codes=_CODES_FOR_PROMPT, question=question)
     try:
+        if not SUGGEST_MODEL:
+            raise LookupError("aucun modèle rapide")
         message = await client.beta.messages.create(
             model=SUGGEST_MODEL,
             max_tokens=2000,
@@ -340,6 +344,8 @@ async def _suggest_french_refs(question: str, api_key: str, model: str) -> dict:
             suggested = parse_analysis_json(text) or {}
             if suggested.get("articles") or suggested.get("jurisprudence"):
                 return suggested
+    except LookupError:
+        pass
     except Exception as exc:
         _LOG.warning("Choix des textes par %s indisponible : %s", SUGGEST_MODEL, exc.__class__.__name__)
     message = await client.beta.messages.create(
@@ -681,6 +687,9 @@ async def _gather_decisions(keywords: str, chamber: str | None, courts: list[str
     return decisions[:12]
 
 
+SOURCES_BUDGET_SECONDS = 12
+
+
 async def gather_french_sources(question: str, *, api_key: str | None, model: str,
                                 facts_date_input: str | None = None) -> dict:
     """Articles Légifrance et décisions Judilibre pertinents pour la question, lus à la date
@@ -695,6 +704,7 @@ async def gather_french_sources(question: str, *, api_key: str | None, model: st
     if not (PISTE_CLIENT_ID and PISTE_CLIENT_SECRET):
         return {"sources": [], "facts": facts}
 
+    started = time.monotonic()
     refs = extract_article_refs(question)
     keywords = question
     chamber = None
@@ -717,15 +727,28 @@ async def gather_french_sources(question: str, *, api_key: str | None, model: st
         except Exception:
             pass
     refs = refs[:10]
+    chosen_ms = round((time.monotonic() - started) * 1000)
 
+    # Lecture des sources bornée dans le temps : un service PISTE ralenti (I-002) ne retarde plus
+    # l'analyse ; ce qui n'est pas arrivé à temps est omis et signalé dans le journal.
     as_of = facts["date"] if facts else None
-    results = await asyncio.gather(
-        *[_fetch_article(ref, as_of) for ref in refs],
-        _gather_decisions(keywords, chamber, courts, landmarks),
-        return_exceptions=True,
-    )
-    articles = [source for r in results[:-1] if isinstance(r, list) for source in r]
-    decisions = results[-1] if isinstance(results[-1], list) else []
+    tasks = [asyncio.ensure_future(_fetch_article(ref, as_of)) for ref in refs]
+    tasks.append(asyncio.ensure_future(_gather_decisions(keywords, chamber, courts, landmarks)))
+    _, late = await asyncio.wait(tasks, timeout=SOURCES_BUDGET_SECONDS)
+    for task in late:
+        task.cancel()
+
+    def done(task):
+        return task.result() if task.done() and not task.cancelled() and task.exception() is None else None
+
+    articles = [source for task in tasks[:-1] if isinstance(done(task), list) for source in done(task)]
+    decisions = done(tasks[-1]) if isinstance(done(tasks[-1]), list) else []
+    _LOG.info("sources %s", json.dumps({
+        "choix_ms": chosen_ms, "lecture_ms": round((time.monotonic() - started) * 1000) - chosen_ms,
+        "textes_proposes": [_ref_label(r) if (r.get("code") in FRENCH_CODES or r.get("nature")) else str(r) for r in refs],
+        "hors_delai": [_ref_label(refs[i]) if i < len(refs) else "jurisprudence"
+                       for i, t in enumerate(tasks) if t in late],
+    }, ensure_ascii=False))
     return {"sources": articles + decisions, "facts": facts}
 
 
