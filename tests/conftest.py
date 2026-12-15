@@ -41,3 +41,18 @@ def postgres_available() -> bool:
         return asyncio.run(_try_connect())
     except Exception:  # noqa: BLE001 — idem
         return False
+
+
+import pytest  # noqa: E402
+
+
+@pytest.fixture(autouse=True)
+def _no_local_french_decisions(monkeypatch):
+    """L'index local de jurisprudence (Neon) n'est pas interrogé par les tests, sauf remplacement
+    explicite : sans cela chaque test tenterait une connexion à la base."""
+    from baobab.api.routes import legal_fr
+
+    async def unavailable(sql, *args):
+        return None
+
+    monkeypatch.setattr(legal_fr, "_local_decisions", unavailable)

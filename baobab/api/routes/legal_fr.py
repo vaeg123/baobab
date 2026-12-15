@@ -50,6 +50,7 @@ from baobab.core.french_law import (
     parse_reference,
     QUALIFY_PROMPT,
     normalize_qualification,
+    local_decision_source,
     pick_text_result,
 )
 from baobab.core.french_decisions import cites, followup_queries, same_case, judilibre_sheet, legifrance_decision_sheet
@@ -535,9 +536,50 @@ def normalize_landmarks(items, limit: int = 3) -> list[str]:
     return numbers[:limit]
 
 
+async def _local_decisions(sql: str, *args) -> list[dict] | None:
+    """Décisions de l'index local (fonds CASS et CONSTIT de la DILA) ; None si la base ou
+    la table est indisponible (la recherche passe alors par les API PISTE)."""
+    try:
+        from baobab.api.routes.legal import _conn
+        conn = await _conn()
+    except Exception:
+        return None
+    try:
+        rows = await conn.fetch(sql, *args)
+        return [d for d in (local_decision_source(dict(row)) for row in rows) if d]
+    except Exception:  # table pas encore créée
+        return None
+    finally:
+        await conn.close()
+
+
+async def _local_decision_by_number(number: str, jurisdiction: str = "cc") -> list[dict] | None:
+    return await _local_decisions(
+        "SELECT * FROM legal_fr_decisions WHERE numbers @> ARRAY[$1::text] AND jurisdiction = $2 ORDER BY decision_date LIMIT 5",
+        number, jurisdiction)
+
+
+async def _local_decision_search(keywords: str, chamber: str | list | None = None, limit: int = 4,
+                                 jurisdiction: str = "cc") -> list[dict] | None:
+    """Arrêts publiés au Bulletin (ou décisions du Conseil constitutionnel) dont le titrage et le
+    sommaire contiennent tous les mots-clés ; les plus pertinents, puis les plus récents."""
+    chambers = [chamber] if isinstance(chamber, str) else list(chamber or [])
+    return await _local_decisions(
+        """SELECT *, ts_rank(french_decision_tsv(titrage, sommaire), q) AS rank
+           FROM legal_fr_decisions, plainto_tsquery('french', $1) AS q
+           WHERE french_decision_tsv(titrage, sommaire) @@ q AND jurisdiction = $2
+             AND (cardinality($3::text[]) = 0 OR chamber = ANY($3::text[]))
+           ORDER BY rank DESC, decision_date DESC LIMIT $4""",
+        keywords[:300], jurisdiction, chambers, limit)
+
+
 async def _landmark_decision(number: str, raise_errors: bool = False) -> list[dict]:
-    """Arrêt de la Cour de cassation retrouvé sur Judilibre par son numéro de pourvoi.
-    Un numéro inconnu de Judilibre ne donne rien : aucune décision n'est inventée."""
+    """Arrêt de la Cour de cassation retrouvé par son numéro de pourvoi : index local des arrêts
+    publiés au Bulletin d'abord (titrage et sommaire officiels, sans appel à PISTE), Judilibre sinon.
+    Un numéro inconnu ne donne rien : aucune décision n'est inventée."""
+    local = await _local_decision_by_number(number)
+    if local:
+        return [{**local[0], "landmark": True}]
     try:
         payload = await _piste_get(JUDILIBRE_BASE, "/search", {
             "query": f'"{number}"', "jurisdiction": "cc", "sort": "date", "order": "asc", "page_size": 10,
@@ -557,6 +599,14 @@ async def _landmark_decision(number: str, raise_errors: bool = False) -> list[di
     return []
 
 
+async def _constit_decisions(keywords: str) -> list[dict]:
+    """Conseil constitutionnel : index local d'abord, Légifrance sinon."""
+    local = await _local_decision_search(keywords, None, 2, jurisdiction="constit")
+    if local:
+        return local
+    return await _legifrance_decisions(keywords, "constit", 1)
+
+
 async def _gather_decisions(keywords: str, chamber: str | None, courts: list[str],
                             landmarks: list[str] | None = None) -> list[dict]:
     """Jurisprudence pour l'analyse, en parallèle : arrêts de principe désignés par leur numéro et
@@ -573,7 +623,9 @@ async def _gather_decisions(keywords: str, chamber: str | None, courts: list[str
     if "ce" in courts:
         plan.append((_legifrance_decisions(keywords, "cetat", 2), 2, False))
     if "constit" in courts:
-        plan.append((_legifrance_decisions(keywords, "constit", 1), 1, False))
+        plan.append((_constit_decisions(keywords), 1, False))
+    # index local des arrêts publiés au Bulletin : sans appel aux API PISTE
+    plan.append((_local_decision_search(keywords, chamber, 4), 2, True))
     if "ca" in courts:
         plan.append((_search_decisions(keywords, None, 4, operator="and", jurisdiction="ca"), 2, True))
     groups = await asyncio.gather(*[search for search, _, _ in plan], return_exceptions=True)
@@ -583,11 +635,14 @@ async def _gather_decisions(keywords: str, chamber: str | None, courts: list[str
     for (_, cap, broad), group in zip(plan, groups):
         kept = 0
         for decision in group if isinstance(group, list) else []:
-            if decision["id"] in seen or (broad and not _on_topic(decision, roots)):
+            # même arrêt venu de Judilibre et de l'index local : identifiants différents, même numéro
+            numbers = set(re.findall(r"\d{2}-\d{2}\.\d{3}", decision.get("ref") or ""))
+            if decision["id"] in seen or numbers & seen or (broad and not _on_topic(decision, roots)):
                 continue
             if kept >= cap:
                 break
             seen.add(decision["id"])
+            seen.update(numbers)
             decisions.append(decision)
             kept += 1
     return decisions[:12]
@@ -972,15 +1027,24 @@ async def resolve_reference(q: str = Query(...), x_user_token: str | None = Head
     if ref["kind"] in {"pourvoi", "rg"}:
         number = ref["number"]
         jurisdictions = ["cc"] if ref["kind"] == "pourvoi" else [j for j in JUDILIBRE_JURISDICTIONS if j != "cc"]
-        payload = await _piste_get(JUDILIBRE_BASE, "/search", {
-            "query": f'"{number}"', "jurisdiction": jurisdictions, "sort": "date", "order": "asc", "page_size": 20,
-        })
+        try:
+            payload = await _piste_get(JUDILIBRE_BASE, "/search", {
+                "query": f'"{number}"', "jurisdiction": jurisdictions, "sort": "date", "order": "asc", "page_size": 20,
+            })
+        except HTTPException:
+            payload = {}
         names = _location_names(_JURISDICTIONS_CACHE["data"])
         exact = [item for item in payload.get("results") or []
                  if number == item.get("number") or number in (item.get("numbers") or [])]
         results = [d for d in (decision_source(item, names) for item in exact) if d]
         for result in results:
             result.update(kind="decision", title=result["ref"])
+        if not results and ref["kind"] == "pourvoi":
+            # arrêt publié au Bulletin connu de l'index local (lecture sur Légifrance)
+            local = await _local_decision_by_number(number) or []
+            for result in local:
+                result.update(kind="jurisprudence", title=result["ref"])
+            return {"kind": "decisions", "source": "dila", "number": number, "results": local}
         return {"kind": "decisions", "source": "judilibre", "number": number, "results": results}
     # Conseil d'État : numéro de requête
     as_of_ms = int(time.time() // 86400 * 86400 * 1000)

@@ -968,3 +968,38 @@ def normalize_qualification(raw: dict, today: date | None = None) -> dict:
         "questions": questions,
         "vigilance": strings(raw.get("vigilance"), 6),
     }
+
+
+# ─── Index local de jurisprudence (fonds CASS et CONSTIT de la DILA) ───────────
+
+def local_decision_source(row: dict) -> dict | None:
+    """Décision de l'index local mise en forme comme une source Judilibre. Le texte est le
+    titrage et le sommaire officiels ; le texte intégral se lit sur Légifrance ou Judilibre."""
+    if not row or not row.get("decision_id"):
+        return None
+    code = row.get("jurisdiction") or ""
+    day = row.get("decision_date")
+    day = day.isoformat() if hasattr(day, "isoformat") else str(day or "")
+    numbers = list(row.get("numbers") or [])
+    if code == "constit":
+        label = "Cons. const."
+        path = "cons/id"
+    else:
+        label = " ".join(p for p in ["Cass.", _CHAMBERS.get(row.get("chamber") or "", "")] if p)
+        path = "juri/id"
+    ref = ", ".join(p for p in [label, day, f"n° {', '.join(numbers)}" if numbers else ""] if p)
+    text = "\n".join(p for p in [row.get("titrage"), row.get("sommaire")] if p)
+    return {
+        "source": "dila",
+        "id": row["decision_id"],
+        "ref": ref,
+        "date": day,
+        "numbers": numbers,
+        "solution": solution_label((row.get("solution") or "").lower()) if row.get("solution") else None,
+        "ecli": row.get("ecli"),
+        "published": code == "cc",
+        "bulletin": row.get("bulletin"),
+        "jurisdiction": code,
+        "text": _clean(text),
+        "url": f"https://www.legifrance.gouv.fr/{path}/{row['decision_id']}",
+    }

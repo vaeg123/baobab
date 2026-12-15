@@ -8,6 +8,9 @@
     python scripts/import_fr_articles.py importer FICHIER.jsonl.gz
         Crée la table legal_fr_articles si besoin (migration 022) puis insère ou met
         à jour les articles. Peut être relancé sans créer de doublons.
+    python scripts/import_fr_articles.py jurisprudence FICHIER.jsonl.gz [--depuis AAAA-MM-JJ]
+        Crée la table legal_fr_decisions si besoin (migration 023) puis insère ou met à jour
+        l'index de jurisprudence produit par extract_dila_juri.py.
 """
 
 import asyncio
@@ -26,6 +29,9 @@ MIGRATION = ROOT / "baobab" / "db" / "migrations" / "022_french_code_articles.sq
 COLUMNS = ["legiarti_id", "code_key", "legitext_id", "num", "status", "valid_from", "valid_until",
            "section_path", "content", "nota", "modified_by", "content_sha256", "source_archive"]
 BATCH = 2000
+DECISIONS_MIGRATION = ROOT / "baobab" / "db" / "migrations" / "023_french_decisions_index.sql"
+DECISION_COLUMNS = ["decision_id", "jurisdiction", "chamber", "numbers", "decision_date", "title", "solution",
+                    "bulletin", "titrage", "sommaire", "cited", "ecli", "source_archive"]
 
 
 def normalize(url: str) -> str:
@@ -131,16 +137,63 @@ async def import_file(conn: asyncpg.Connection, path: Path) -> None:
     await report(conn)
 
 
+def read_decisions(path: Path, since: str | None):
+    with gzip.open(path, "rt", encoding="utf-8") as handle:
+        for line in handle:
+            row = json.loads(line)
+            if since and row["decision_date"] < since:
+                continue
+            row["decision_date"] = date.fromisoformat(row["decision_date"])
+            row["cited"] = json.dumps(row.get("cited") or [], ensure_ascii=False)
+            row["source_archive"] = path.name
+            yield tuple(row.get(column) for column in DECISION_COLUMNS)
+
+
+async def import_decisions(conn: asyncpg.Connection, path: Path, since: str | None) -> None:
+    await report(conn)
+    total = sum(1 for _ in read_decisions(path, since))
+    print(f"\nFichier : {path.name}, {total:,} décisions" + (f" depuis le {since}" if since else "") + ".")
+    answer = input("Créer la table si besoin et importer ? Tapez oui pour confirmer : ").strip().lower()
+    if answer not in {"oui", "o"}:
+        sys.exit("Import annulé, rien n'a été modifié.")
+    async with conn.transaction():
+        await conn.execute(DECISIONS_MIGRATION.read_text(encoding="utf-8"))
+    done = 0
+    rows = read_decisions(path, since)
+    while True:
+        batch = [row for _, row in zip(range(BATCH), rows)]
+        if not batch:
+            break
+        async with conn.transaction():
+            await conn.execute("CREATE TEMP TABLE IF NOT EXISTS fr_dec_import (LIKE legal_fr_decisions INCLUDING DEFAULTS) ON COMMIT DELETE ROWS")
+            await conn.copy_records_to_table("fr_dec_import", records=batch, columns=DECISION_COLUMNS)
+            await conn.execute(f"""
+                INSERT INTO legal_fr_decisions ({", ".join(DECISION_COLUMNS)})
+                SELECT {", ".join(DECISION_COLUMNS)} FROM fr_dec_import
+                ON CONFLICT (decision_id) DO UPDATE SET
+                    {", ".join(f"{c} = EXCLUDED.{c}" for c in DECISION_COLUMNS[1:])}, imported_at = NOW()""")
+        done += len(batch)
+        print(f"  {done:,} / {total:,}", flush=True)
+    counts = await conn.fetch("SELECT jurisdiction, count(*) AS n FROM legal_fr_decisions GROUP BY 1 ORDER BY 1")
+    print("\nImport terminé :")
+    for row in counts:
+        print(f"  {row['jurisdiction']:<10} {row['n']:,} décisions")
+    await report(conn)
+
+
 async def main() -> None:
-    if len(sys.argv) < 2 or sys.argv[1] not in {"verifier", "importer"}:
+    if len(sys.argv) < 2 or sys.argv[1] not in {"verifier", "importer", "jurisprudence"}:
         sys.exit(__doc__)
-    if sys.argv[1] == "importer" and (len(sys.argv) < 3 or not Path(sys.argv[2]).is_file()):
-        sys.exit("Indiquez le fichier .jsonl.gz produit par extract_dila_legi.py.")
+    if sys.argv[1] in {"importer", "jurisprudence"} and (len(sys.argv) < 3 or not Path(sys.argv[2]).is_file()):
+        sys.exit("Indiquez le fichier .jsonl.gz produit par extract_dila_legi.py ou extract_dila_juri.py.")
+    since = sys.argv[sys.argv.index("--depuis") + 1] if "--depuis" in sys.argv else None
     print("=== BAOBAB — articles de codes français (DILA) ===\n")
     conn = await connect()
     try:
         if sys.argv[1] == "verifier":
             await report(conn)
+        elif sys.argv[1] == "jurisprudence":
+            await import_decisions(conn, Path(sys.argv[2]), since)
         else:
             await import_file(conn, Path(sys.argv[2]))
     finally:

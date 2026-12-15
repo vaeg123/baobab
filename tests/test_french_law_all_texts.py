@@ -171,7 +171,9 @@ def test_fetch_code_article_falls_back_on_search(monkeypatch):
 
 
 def _judilibre(id_, chamber="soc", publication=(), summary="Le délai butoir de l'action en garantie des vices cachés court de la vente."):
-    return {"id": id_, "jurisdiction": "cc", "chamber": chamber, "number": "21-15.809",
+    # un numéro de pourvoi par décision : le même numéro désigne le même arrêt (dédoublonnage)
+    number = f"21-15.{sum(map(ord, id_)) % 1000:03d}"
+    return {"id": id_, "jurisdiction": "cc", "chamber": chamber, "number": number,
             "decision_date": "2023-07-21", "solution": "rejet", "publication": list(publication),
             "summary": f"{summary} ({id_})"}
 
