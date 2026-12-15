@@ -122,37 +122,43 @@ async def _get_token() -> str:
     return _token_cache["access_token"]
 
 
-async def _piste_get(base: str, path: str, params: dict | None = None) -> Any:
+# PISTE limite le débit (429) : au plus 4 appels simultanés par instance, et jusqu'à
+# 3 nouvelles tentatives espacées sur un 429 (choix du 2026-12-15, après la qualification
+# des faits qui vérifiait une dizaine de références en même temps).
+_PISTE_SLOTS = asyncio.Semaphore(4)
+_PISTE_RETRY_DELAYS = (0.6, 1.5, 3.0)
+
+
+async def _piste_send(method: str, base: str, path: str, **kwargs) -> Any:
     token = await _get_token()
-    try:
-        async with httpx.AsyncClient(timeout=20) as client:
-            r = await client.get(
-                f"{base}{path}",
-                # Une liste devient un paramètre répété (jurisdiction=cc&jurisdiction=ca).
-                params={k: v for k, v in (params or {}).items() if v is not None and v != []},
-                headers={"Authorization": f"Bearer {token}", "Accept": "application/json"},
-            )
-    except httpx.RequestError as exc:
-        raise HTTPException(503, f"Erreur réseau PISTE GET {path}: {exc}")
-    if r.status_code != 200:
-        raise HTTPException(r.status_code, f"PISTE GET {path} → {r.status_code}: {r.text[:300]}")
-    return r.json()
+    headers = {"Authorization": f"Bearer {token}", "Accept": "application/json"}
+    for attempt in range(len(_PISTE_RETRY_DELAYS) + 1):
+        try:
+            async with _PISTE_SLOTS:
+                async with httpx.AsyncClient(timeout=20) as client:
+                    r = await client.request(method, f"{base}{path}", headers=headers, **kwargs)
+        except httpx.RequestError as exc:
+            raise HTTPException(503, f"Erreur réseau PISTE {method} {path}: {exc}")
+        if r.status_code == 429 and attempt < len(_PISTE_RETRY_DELAYS):
+            try:
+                wait = min(float(r.headers.get("Retry-After") or 0), 4.0)
+            except ValueError:
+                wait = 0.0
+            await asyncio.sleep(max(wait, _PISTE_RETRY_DELAYS[attempt]))
+            continue
+        if r.status_code != 200:
+            raise HTTPException(r.status_code, f"PISTE {method} {path} → {r.status_code}: {r.text[:300]}")
+        return r.json()
+
+
+async def _piste_get(base: str, path: str, params: dict | None = None) -> Any:
+    # Une liste devient un paramètre répété (jurisdiction=cc&jurisdiction=ca).
+    return await _piste_send("GET", base, path,
+                             params={k: v for k, v in (params or {}).items() if v is not None and v != []})
 
 
 async def _piste_post(base: str, path: str, body: dict) -> Any:
-    token = await _get_token()
-    try:
-        async with httpx.AsyncClient(timeout=20) as client:
-            r = await client.post(
-                f"{base}{path}",
-                json=body,
-                headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json", "Accept": "application/json"},
-            )
-    except httpx.RequestError as exc:
-        raise HTTPException(503, f"Erreur réseau PISTE POST {path}: {exc}")
-    if r.status_code != 200:
-        raise HTTPException(r.status_code, f"PISTE POST {path} → {r.status_code}: {r.text[:300]}")
-    return r.json()
+    return await _piste_send("POST", base, path, json=body)
 
 
 # ── DTOs ──────────────────────────────────────────────────────────────────────
@@ -529,7 +535,7 @@ def normalize_landmarks(items, limit: int = 3) -> list[str]:
     return numbers[:limit]
 
 
-async def _landmark_decision(number: str) -> list[dict]:
+async def _landmark_decision(number: str, raise_errors: bool = False) -> list[dict]:
     """Arrêt de la Cour de cassation retrouvé sur Judilibre par son numéro de pourvoi.
     Un numéro inconnu de Judilibre ne donne rien : aucune décision n'est inventée."""
     try:
@@ -537,6 +543,8 @@ async def _landmark_decision(number: str) -> list[dict]:
             "query": f'"{number}"', "jurisdiction": "cc", "sort": "date", "order": "asc", "page_size": 10,
         })
     except HTTPException:
+        if raise_errors:
+            raise
         return []
     matches = [item for item in payload.get("results") or []
                if number == item.get("number") or number in (item.get("numbers") or [])]
@@ -678,14 +686,25 @@ async def verify_qualification(result: dict, as_of: str | None) -> dict:
         for ref in q["fondements_proposes"]:
             refs.setdefault(_ref_key(ref), ref)
         numbers.update(q["arrets_proposes"])
-    keys, numbers = list(refs), sorted(numbers)
+    # Au plus 10 articles et 4 arrêts contrôlés (débit de PISTE) ; les suivants restent « non contrôlés ».
+    keys, numbers = list(refs)[:10], sorted(numbers)[:4]
     found = await asyncio.gather(
         *[_fetch_article(refs[k], as_of) for k in keys],
-        *[_landmark_decision(n) for n in numbers],
+        *[_landmark_decision(n, raise_errors=True) for n in numbers],
         return_exceptions=True,
     )
-    articles = {k: (r[0] if isinstance(r, list) and r else None) for k, r in zip(keys, found[:len(keys)])}
-    decisions = {n: (r[0] if isinstance(r, list) and r else None) for n, r in zip(numbers, found[len(keys):])}
+
+    def outcome(r):
+        # source trouvée ; False : introuvable ; None : vérification impossible (service indisponible)
+        if isinstance(r, BaseException):
+            return None
+        return r[0] if r else False
+
+    articles = {k: outcome(r) for k, r in zip(keys, found[:len(keys)])}
+    decisions = {n: outcome(r) for n, r in zip(numbers, found[len(keys):])}
+
+    def status(source):
+        return "verifie" if source else "introuvable" if source is False else "non_controle"
     for q in result["qualifications"]:
         q["fondements"] = []
         for ref in q.pop("fondements_proposes"):
@@ -693,6 +712,7 @@ async def verify_qualification(result: dict, as_of: str | None) -> dict:
             q["fondements"].append({
                 "label": source["ref"] if source else _ref_label(ref),
                 "verified": bool(source),
+                "status": status(source),
                 "url": source.get("url") if source else None,
                 "extrait": (source.get("text") or "")[:400] if source else None,
                 "code": ref.get("code"), "num": ref.get("num"),
@@ -703,6 +723,7 @@ async def verify_qualification(result: dict, as_of: str | None) -> dict:
             q["arrets"].append({
                 "label": source["ref"] if source else f"Cass., pourvoi n° {number}",
                 "verified": bool(source),
+                "status": status(source),
                 "id": source.get("id") if source else None,
                 "solution": source.get("solution") if source else None,
             })

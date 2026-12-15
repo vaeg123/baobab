@@ -8059,6 +8059,7 @@ function frVigilanceHtml(v) {
 
 function qfRefHtml(f) {
   const label = escHtml(f.label);
+  if (f.status === 'non_controle') return `<li>${label} — <span style="color:var(--sub)">non contrôlé (Légifrance ou Judilibre momentanément indisponible) : à vérifier</span></li>`;
   if (!f.verified) return `<li>${label} — <span class="qf-warn">à vérifier</span> <span style="color:var(--sub)">(introuvable sur Légifrance ou Judilibre)</span></li>`;
   const link = f.url ? ` <a href="${escHtml(f.url)}" target="_blank" rel="noopener" class="bsc-link">↗</a>` : '';
   return `<li><span class="qf-ok">✓</span> ${label}${f.solution ? ' · ' + escHtml(frSolutionLabel(f.solution) || '') : ''}${link}${f.extrait ? `<div style="font-size:12px;color:var(--sub)">${escHtml(f.extrait.slice(0, 220))}${f.extrait.length > 220 ? '…' : ''}</div>` : ''}</li>`;

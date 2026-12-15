@@ -97,11 +97,13 @@ def qualify_env(monkeypatch):
 
     async def fetch(ref, as_of=None):
         calls["fetched"].append((ref, as_of))
+        if ref.get("nature") == "loi":
+            raise legal_fr.HTTPException(429, "PISTE POST → 429")
         if ref.get("code") == "civil":
             return [{"ref": "Code civil, art. 1242", "url": "https://www.legifrance.gouv.fr/codes/article_lc/LEGIARTI1", "text": "On est responsable…"}]
         return []
 
-    async def landmark(number):
+    async def landmark(number, raise_errors=False):
         calls["landmarks"].append(number)
         return [{"ref": f"Cass. 2e civ., 2001-01-01, n° {number}", "id": "j1", "solution": "cassation"}] if number == "00-11.111" else []
 
@@ -129,8 +131,9 @@ def test_qualify_verifies_every_basis_and_grants_the_follow_up_analysis(qualify_
     assert first["fondements"][0]["verified"] is True and first["fondements"][0]["label"] == "Code civil, art. 1242"
     assert [a["verified"] for a in first["arrets"]] == [False, True]
     assert first["arrets"][0]["label"] == "Cass., pourvoi n° 99-99.999"
-    assert second["fondements"][0] == {"label": "Loi n° 85-677, art. 3", "verified": False, "url": None,
-                                        "extrait": None, "code": None, "num": "3"}
+    assert second["fondements"][0] == {"label": "Loi n° 85-677, art. 3", "verified": False, "status": "non_controle",
+                                        "url": None, "extrait": None, "code": None, "num": "3"}
+    assert [a["status"] for a in first["arrets"]] == ["introuvable", "verifie"]
     assert all(as_of == "2026-03-02" for _, as_of in qualify_env["fetched"])
     assert body["date_faits"]["origin"] == "saisie"
     assert qualify_env == {**qualify_env, "quota": 1, "refund": 0, "credit": 1}
@@ -180,3 +183,39 @@ def test_follow_up_analysis_uses_the_qualification_credit_once(monkeypatch):
     assert second == {"used": 4} and charged == ["t"]
     asyncio.run(accounts.analysis_quota("t"))
     assert charged == ["t", "t"]
+
+
+def test_piste_retries_after_rate_limit(monkeypatch):
+    import asyncio
+
+    import httpx
+
+    answers = [429, 429, 200]
+    sleeps = []
+
+    async def token():
+        return "t"
+
+    async def fake_sleep(seconds):
+        sleeps.append(seconds)
+
+    class FakeClient:
+        def __init__(self, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *exc):
+            return False
+
+        async def request(self, method, url, **kwargs):
+            code = answers.pop(0)
+            return httpx.Response(code, json={"ok": True} if code == 200 else None,
+                                  headers={"Retry-After": "1"} if code == 429 else {})
+
+    monkeypatch.setattr(legal_fr, "_get_token", token)
+    monkeypatch.setattr(legal_fr.httpx, "AsyncClient", FakeClient)
+    monkeypatch.setattr(legal_fr.asyncio, "sleep", fake_sleep)
+    assert asyncio.run(legal_fr._piste_post("https://x", "/consult/getArticle", {"id": "a"})) == {"ok": True}
+    assert sleeps == [1.0, 1.5] and answers == []
