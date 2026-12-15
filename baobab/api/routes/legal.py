@@ -823,6 +823,27 @@ async def analyze_question_stream(
     )
 
 
+class ExportRequest(BaseModel):
+    kind: Literal["analyse", "qualification"]
+    data: dict
+
+
+@router.post("/legal/export/docx")
+async def export_docx(req: ExportRequest, x_user_token: str = Header(...)):
+    """Analyse ou qualification affichée, rendue en document Word ; rien n'est enregistré."""
+    from baobab.api.routes.accounts import _find_workspace_by_token
+    from baobab.core.docx_export import analysis_docx, filename, qualification_docx
+
+    if not await _find_workspace_by_token(x_user_token):
+        raise HTTPException(401, "Session utilisateur invalide ou expirée.")
+    content, title = (analysis_docx if req.kind == "analyse" else qualification_docx)(req.data)
+    return Response(
+        content,
+        media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        headers={"Content-Disposition": f'attachment; filename="{filename(title)}"', "Cache-Control": "no-store"},
+    )
+
+
 async def _analysis_events(req: AnalyzeRequest, quota_info: dict, stream: bool):
     """Étapes de l'analyse sous forme d'événements : étape en cours, sources, texte rédigé
     (en flux seulement) puis résultat complet, identique à la réponse de /legal/analyze."""

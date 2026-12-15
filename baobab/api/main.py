@@ -6,7 +6,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.base import BaseHTTPMiddleware
 
-from baobab.api.routes import accounts, health, events, cima, compliance, ohada, bceao, legal, submissions, legal_fr, jurisdictions, stripe_routes, superadmin_auth, avocassist_integration, watch, cameroon, sources
+from baobab.api.routes import accounts, health, events, cima, compliance, ohada, bceao, legal, submissions, legal_fr, jurisdictions, stripe_routes, superadmin_auth, avocassist_integration, watch, cameroon, sources, dossiers
 from baobab.config import settings
 
 # La documentation Swagger/Redoc expose la carte complète de l'API
@@ -61,6 +61,7 @@ app.include_router(accounts.router, prefix="/api/v1/accounts")
 app.include_router(legal.router, prefix="/api/v1")
 app.include_router(submissions.router, prefix="/api/v1")
 app.include_router(legal_fr.router, prefix="/api/v1")
+app.include_router(dossiers.router, prefix="/api/v1")
 app.include_router(jurisdictions.router, prefix="/api/v1")
 app.include_router(stripe_routes.router, prefix="/api/v1")
 app.include_router(superadmin_auth.router, prefix="/api/v1")

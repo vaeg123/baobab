@@ -14,6 +14,9 @@
     python scripts/import_fr_articles.py tester
         Lecture seule : exécute sur la base les fonctions de Baobab qui lisent l'index
         de jurisprudence (numéro de pourvoi, recherche par mots, Conseil constitutionnel).
+    python scripts/import_fr_articles.py dossiers [--oui]
+        Crée les tables de l'historique des analyses et des dossiers clients (migration 025),
+        puis exécute les requêtes de Baobab sur un espace de vérification qui est ensuite effacé.
 """
 
 import asyncio
@@ -256,13 +259,72 @@ async def test_index() -> None:
     del os.environ["DATABASE_URL"]
 
 
+DOSSIERS_MIGRATION = ROOT / "baobab" / "db" / "migrations" / "025_legal_dossiers.sql"
+
+
+async def setup_dossiers() -> None:
+    """Migration 025 puis essai des requêtes réelles de Baobab sur un espace de vérification effacé ensuite."""
+    import secrets
+
+    sys.path.insert(0, str(ROOT))
+    from baobab.core.dossiers import PostgresStore, all_deadlines
+
+    url = read_clipboard()
+    if not url.strip().startswith(("postgres://", "postgresql://", "postgresql+asyncpg://")):
+        sys.exit("Le presse-papiers ne contient pas une adresse de base PostgreSQL : copiez DATABASE_URL depuis Vercel puis relancez.")
+    dsn = normalize(url)
+    conn = await asyncpg.connect(dsn, statement_cache_size=0, timeout=20)
+    try:
+        exists = await conn.fetchval("SELECT to_regclass('public.legal_saved_results') IS NOT NULL")
+        if exists:
+            print("Tables déjà présentes : migration 025 non rejouée.")
+        elif confirm("Créer les tables legal_dossiers et legal_saved_results (migration 025) ?"):
+            await conn.execute(DOSSIERS_MIGRATION.read_text(encoding="utf-8"))
+            print("✓ migration 025 appliquée")
+        else:
+            return
+    finally:
+        await conn.close()
+
+    ws = "verification-baobab-" + secrets.token_hex(4)
+    store = PostgresStore(dsn)
+    data = {"question": "Essai", "fiche": {"titre": "Essai de vérification", "vigilance": {"delais": [
+        {"objet": "Délai d'essai", "echeance": "2030-01-01", "point_de_depart": "2028-01-01"}]}}}
+    checks = []
+    try:
+        saved = await store.save_result(ws, "analyse", data)
+        checks.append(("enregistrement", saved["titre"] == "Essai de vérification"))
+        checks.append(("recherche par mots", len(await store.list_results(ws, "vérif")) == 1))
+        checks.append(("recherche sans résultat", await store.list_results(ws, "bail%") == []))
+        dossier = await store.create_dossier(ws, "Dossier d'essai", "REF-1", None)
+        checks.append(("rangement", await store.file_result(ws, saved["result_id"], dossier["dossier_id"])))
+        checks.append(("dossiers et comptage", (await store.list_dossiers(ws))[0]["nb_resultats"] == 1))
+        checks.append(("mise à jour du dossier", (await store.update_dossier(ws, dossier["dossier_id"], {"notes": "n"}))["notes"] == "n"))
+        checks.append(("échéances", [d["echeance"] for d in await all_deadlines(store, ws)] == ["2030-01-01"]))
+        checks.append(("lecture complète", (await store.get_result(ws, saved["result_id"]))["data"]["question"] == "Essai"))
+        checks.append(("cloisonnement", await store.get_result(ws + "-autre", saved["result_id"]) is None))
+        checks.append(("suppression du dossier", await store.delete_dossier(ws, dossier["dossier_id"]) == 1))
+        other = await store.save_result(ws, "analyse", data)
+        checks.append(("suppression d'une analyse", await store.delete_result(ws, other["result_id"])))
+    finally:
+        conn = await asyncpg.connect(dsn, statement_cache_size=0, timeout=20)
+        try:
+            await conn.execute("DELETE FROM legal_saved_results WHERE workspace_id = $1", ws)
+            await conn.execute("DELETE FROM legal_dossiers WHERE workspace_id = $1", ws)
+        finally:
+            await conn.close()
+    for label, ok in checks:
+        print(f"{'✓' if ok else '✗'} {label}")
+    print("Espace de vérification effacé." + ("" if all(ok for _, ok in checks) else " Des contrôles ont échoué."))
+
+
 async def main() -> None:
     for stream in (sys.stdout, sys.stderr):  # accents lisibles dans le terminal Windows
         try:
             stream.reconfigure(encoding="utf-8")
         except (AttributeError, ValueError):
             pass
-    if len(sys.argv) < 2 or sys.argv[1] not in {"verifier", "importer", "jurisprudence", "tester"}:
+    if len(sys.argv) < 2 or sys.argv[1] not in {"verifier", "importer", "jurisprudence", "tester", "dossiers"}:
         sys.exit(__doc__)
     if sys.argv[1] in {"importer", "jurisprudence"} and (len(sys.argv) < 3 or not Path(sys.argv[2]).is_file()):
         sys.exit("Indiquez le fichier .jsonl.gz produit par extract_dila_legi.py ou extract_dila_juri.py.")
@@ -275,6 +337,9 @@ async def main() -> None:
             sys.exit("Le presse-papiers ne contient pas une adresse de base PostgreSQL : copiez DATABASE_URL depuis Vercel puis relancez.")
         os.environ["DATABASE_URL"] = normalize(url)  # en mémoire du processus seulement
         await test_index()
+        return
+    if sys.argv[1] == "dossiers":
+        await setup_dossiers()
         return
     conn = await connect()
     try:

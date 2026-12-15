@@ -2750,6 +2750,40 @@
   .fr-live-sources { margin-top: .9rem; font-size: 12.5px; color: var(--sub); }
   .fr-live-sources summary { cursor: pointer; }
   .fr-live-sources ul { margin: .4rem 0 0 1.1rem; padding: 0; line-height: 1.6; }
+  .session-expired-overlay { position: fixed; inset: 0; z-index: 10000; background: rgba(20,16,10,.45); display: flex; align-items: center; justify-content: center; padding: 1rem; }
+  .session-expired-card { max-width: 420px; background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 1.4rem 1.5rem; font-size: 14px; line-height: 1.6; color: var(--fg); box-shadow: 0 10px 40px rgba(0,0,0,.2); }
+  .session-expired-title { font-size: 17px; font-weight: 700; margin-bottom: .4rem; }
+  .session-expired-card .btn { margin-top: .6rem; }
+  .session-restored { padding: 12px 14px; border-left: 3px solid var(--gold); background: rgba(191,140,30,0.08); border-radius: 6px; font-size: 13px; }
+  .result-saved { font-size: 11.5px; color: var(--sub); margin-right: auto; align-self: center; }
+  .cab-bar { display: flex; gap: 8px; flex-wrap: wrap; margin: 10px 0; }
+  .cab-btn { font-size: 12.5px; background: var(--card); border: 1px solid var(--border); color: var(--fg); border-radius: 8px; padding: 6px 12px; cursor: pointer; }
+  .cab-btn:hover { border-color: var(--gold); }
+  .cab-panel { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 12px 16px; margin-bottom: 14px; font-size: 13px; }
+  .cab-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 8px; }
+  .cab-input { font-size: 13px; padding: 6px 9px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg, #fff); color: var(--fg); flex: 1; min-width: 160px; font-family: inherit; }
+  .cab-form { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 10px; }
+  .cab-note { font-size: 11.5px; color: var(--sub); margin: 4px 0 8px; }
+  .cab-row { display: flex; align-items: center; gap: 8px; padding: 8px 0; border-top: 1px solid var(--border); }
+  .cab-row-main { flex: 1; cursor: pointer; min-width: 0; }
+  .cab-row-title { font-weight: 600; color: var(--fg); overflow-wrap: anywhere; }
+  .cab-row-sub { font-size: 11.5px; color: var(--sub); }
+  .cab-ref { font-size: 11px; color: var(--sub); border: 1px solid var(--border); border-radius: 4px; padding: 0 5px; margin-left: 6px; font-weight: 400; }
+  .cab-mini { font-size: 11.5px; background: none; border: 1px solid var(--border); color: var(--fg); border-radius: 6px; padding: 4px 9px; cursor: pointer; white-space: nowrap; }
+  .cab-primary { border-color: var(--gold); color: var(--gold); }
+  .cab-danger { color: var(--red); }
+  .cab-empty { padding: 10px 0; color: var(--sub); font-size: 12.5px; }
+  .cab-label { font-size: 11px; font-weight: 700; letter-spacing: .04em; color: var(--gold); margin: 10px 0 4px; }
+  .cab-table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+  .cab-table th { text-align: left; font-size: 11px; color: var(--sub); font-weight: 600; padding: 4px 6px; border-bottom: 1px solid var(--border); }
+  .cab-table td { padding: 6px; border-bottom: 1px solid var(--border); vertical-align: top; }
+  .cab-etat { font-size: 11px; font-weight: 700; border-radius: 4px; padding: 1px 6px; }
+  .cab-expire { background: rgba(200,40,40,.12); color: #A32020; }
+  .cab-proche { background: rgba(214,120,20,.15); color: #9A4D00; }
+  .cab-encours { background: rgba(30,130,70,.12); color: #1A6A3A; }
+  .cab-file-menu { margin: 6px 1rem 0; padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--card); }
+  .cab-file-item { display: block; width: 100%; text-align: left; font-size: 12.5px; background: none; border: none; border-bottom: 1px solid var(--border); padding: 6px 2px; cursor: pointer; color: var(--fg); }
+  .cab-file-item:hover { color: var(--gold); }
 </style>
 <style>
   .fr-reader-text { font-family: Georgia, 'Times New Roman', serif; font-size: 15.5px; line-height: 1.8; color: var(--text);
@@ -2772,7 +2806,16 @@
   .fr-reader details summary { cursor: pointer; font-size: 13px; font-weight: 700; color: var(--text); margin-top: 18px; }
   .fr-sched td, .fr-sched th { border-bottom: 1px solid var(--border); padding: 5px 8px; vertical-align: top; text-align: left; }
   .fr-toc a { font-size: 12px; color: var(--gold); margin-right: 14px; text-decoration: none; }
+  .result-actions { display: flex; gap: 8px; justify-content: flex-end; flex-wrap: wrap; margin: .6rem 1rem 0; }
+  .result-action { font-size: 12px; background: var(--card); border: 1px solid var(--border); color: var(--fg); border-radius: 6px; padding: 5px 11px; cursor: pointer; }
+  .result-action:hover { border-color: var(--gold); }
+  .result-action:disabled { opacity: .6; cursor: default; }
   @media print {
+    body.result-printing * { visibility: hidden !important; }
+    body.result-printing #legal-result, body.result-printing #legal-result * { visibility: visible !important; }
+    body.result-printing #legal-result { position: absolute; left: 0; top: 0; width: 100%; }
+    body.result-printing .result-actions, body.result-printing button, body.result-printing .baobab-quota-badge, body.result-printing .cab-file-menu { display: none !important; }
+    body.result-printing details { display: block; }
     body.fr-printing * { visibility: hidden !important; }
     body.fr-printing #fr-reader, body.fr-printing #fr-reader * { visibility: visible !important; }
     body.fr-printing #fr-reader { position: absolute; left: 0; top: 0; width: 100%; }
@@ -3253,6 +3296,12 @@
         </section>
 
         <!-- Zone de résultat -->
+        <div class="cab-bar">
+          <button class="cab-btn" onclick="cabShow('historique')">🕘 Historique</button>
+          <button class="cab-btn" onclick="cabShow('dossiers')">📁 Dossiers clients</button>
+          <button class="cab-btn" onclick="cabShow('echeances')">📅 Échéances</button>
+        </div>
+        <div id="cab-panel" class="cab-panel hidden"></div>
         <div id="legal-result" class="hidden"></div>
 
         <!-- Quick actions -->
@@ -5090,6 +5139,67 @@
 </div><!-- /app-shell -->
 
 <script>
+// ── Session expirée (lot D1) ────────────────────────────────────────────────
+// Toute réponse 401 à une requête portant le jeton de la session ouvre une fenêtre de reconnexion ;
+// la question, le domaine et la date des faits saisis sont conservés et rétablis après reconnexion.
+const BAOBAB_DRAFT_KEY = 'baobab.brouillon';
+const BAOBAB_DRAFT_FIELDS = ['legal_question', 'question_domain', 'question_facts_date'];
+let baobabSessionExpiredShown = false;
+
+(function installSessionGuard() {
+  const nativeFetch = window.fetch.bind(window);
+  const carriesSessionToken = init => {
+    if (!state || !state.token || !init || !init.headers) return false;
+    const h = init.headers instanceof Headers ? Object.fromEntries(init.headers.entries()) : init.headers;
+    return Object.entries(h).some(([k, v]) => /^x-(user|access|admin)-token$/i.test(k) && v === state.token);
+  };
+  window.fetch = async (input, init) => {
+    const response = await nativeFetch(input, init);
+    if (response.status === 401 && carriesSessionToken(init)) baobabSessionExpired();
+    return response;
+  };
+})();
+
+function baobabSessionExpired() {
+  if (baobabSessionExpiredShown) return;
+  baobabSessionExpiredShown = true;
+  const draft = {};
+  BAOBAB_DRAFT_FIELDS.forEach(id => { const el = document.getElementById(id); if (el && el.value) draft[id] = el.value; });
+  if (Object.keys(draft).length) sessionStorage.setItem(BAOBAB_DRAFT_KEY, JSON.stringify(draft));
+  const box = document.createElement('div');
+  box.id = 'session-expired';
+  box.className = 'session-expired-overlay';
+  box.innerHTML = `
+    <div class="session-expired-card" role="alertdialog" aria-labelledby="session-expired-title">
+      <div id="session-expired-title" class="session-expired-title">Votre session a expiré</div>
+      <p>Par sécurité, une session dure 8 heures. Reconnectez-vous pour continuer.</p>
+      ${Object.keys(draft).length ? '<p><strong>Votre question est conservée</strong> : vous la retrouverez après la reconnexion, prête à être relancée.</p>' : ''}
+      <button class="btn btn-primary" onclick="baobabReconnect()">Se reconnecter</button>
+    </div>`;
+  document.body.appendChild(box);
+}
+
+function baobabReconnect() {
+  document.getElementById('session-expired')?.remove();
+  baobabSessionExpiredShown = false;
+  logout();
+}
+
+// Après la connexion : rétablit la question conservée (sans relancer l'analyse, qui consomme le quota).
+function baobabRestoreDraft() {
+  const raw = sessionStorage.getItem(BAOBAB_DRAFT_KEY);
+  if (!raw) return;
+  sessionStorage.removeItem(BAOBAB_DRAFT_KEY);
+  let draft = {};
+  try { draft = JSON.parse(raw) || {}; } catch (e) { return; }
+  BAOBAB_DRAFT_FIELDS.forEach(id => { const el = document.getElementById(id); if (el && draft[id] != null) el.value = draft[id]; });
+  const result = document.getElementById('legal-result');
+  if (result && draft.legal_question) {
+    result.classList.remove('hidden');
+    result.innerHTML = `<div class="session-restored">Votre question a été conservée pendant la reconnexion. Relancez l'analyse ou la qualification quand vous le souhaitez.</div>`;
+  }
+}
+
 // ════════════════════════════════════════════════
 // STATE
 // ════════════════════════════════════════════════
@@ -5462,7 +5572,7 @@ function enterClient(workspace, token) {
 
   buildNav('client');
   switchTab('client');
-  renderClientWorkspace(workspace);
+  try { renderClientWorkspace(workspace); } finally { baobabRestoreDraft(); }
 }
 
 function enterAdmin(adminToken, workspace) {
@@ -8137,7 +8247,9 @@ async function qualifierFaits() {
       throw new Error(typeof d === 'string' ? d : d?.message || `Erreur ${r.status}`);
     }
     window.__qualification = { facts, data };
-    result.innerHTML = renderQualification(data);
+    baobabCurrentResult = { kind: 'qualification', data: { ...data, facts } };
+    result.innerHTML = baobabResultActions() + renderQualification(data);
+    baobabSaveCurrent();
   } catch (err) {
     result.innerHTML = `<div style="padding:14px 16px;background:rgba(220,60,60,0.07);border:1px solid rgba(220,60,60,0.2);border-radius:8px;font-size:13px;color:var(--red)">Erreur : ${escHtml(err.message || String(err))}</div>`;
   } finally {
@@ -8229,121 +8341,9 @@ function analyserQuestion(opts = {}) {
     }
     const data = await frReadAnalysisStream(r, progress);
     progress.stop();
-
-    // Sources
-    const docs = (data.context_docs || []).map(d => `
-      <div class="baobab-source-card">
-        <div class="bsc-meta">${escHtml((d.type||'').replace(/_/g,' '))} · ${(d.corpus||'').toUpperCase()}${d.pays ? ' · '+escHtml(d.pays) : ''}${d.date_decision ? ' · '+d.date_decision : ''}</div>
-        <div class="bsc-titre">${escHtml(d.ref || d.titre)}</div>
-        ${d.titre && d.ref && d.titre !== d.ref ? `<div class="bsc-sous-titre">${escHtml(d.titre)}</div>` : ''}
-        ${d.resume ? `<div class="bsc-resume">${escHtml(d.resume)}</div>` : ''}
-        ${d.date_decision ? renderDecisionSearchJourney(d) : ''}
-        ${d.sanction ? `<div class="bsc-sanction">⚖ ${escHtml(d.sanction)}</div>` : ''}
-        <div style="display:flex;align-items:center;gap:8px;margin-top:6px">
-          <button class="bsc-read-btn" onclick="openSourceDoc('${d.id}')">Lire le texte →</button>
-          ${d.source_url ? `<a href="${d.source_url}" target="_blank" class="bsc-link">↗ Source externe</a>` : ''}
-        </div>
-      </div>`).join('');
-
-    // Sources officielles françaises (Légifrance, Judilibre) placées en tête
-    const official = (data.official_sources || []).map(s => `
-      <div class="baobab-source-card">
-        <div class="bsc-meta">${frSourceOrigin(s)}${s.source === 'legifrance' ? ' · ' + frSourceVersionLabel(s) : (frSolutionLabel(s.solution) ? ' · ' + escHtml(frSolutionLabel(s.solution)) : '')}${s.published ? (s.source === 'judilibre' ? ' · <strong>publiée au Bulletin</strong>' : ' · publiée') : ''}</div>
-        <div class="bsc-titre">${escHtml(s.ref)}</div>
-        <div class="bsc-resume">${escHtml((s.text || '').slice(0, 420))}${(s.text || '').length > 420 ? '…' : ''}</div>
-        <div style="display:flex;align-items:center;gap:8px;margin-top:6px">
-          <a href="${escHtml(s.url)}" target="_blank" rel="noopener" class="bsc-link">↗ ${s.source === 'judilibre' ? 'Lire la décision' : 'Lire sur Légifrance'}</a>
-        </div>
-      </div>`).join('');
-    const sourceCount = (data.official_sources || []).length + (data.context_docs || []).length;
-    const allSources = official + docs;
-    // Droit français : citations de la réponse absentes des sources officielles récupérées
-    const unverified = data.unverified_citations || [];
-    const unverifiedBox = unverified.length ? `
-      <div style="margin:0 1rem 1rem;padding:10px 14px;border-left:3px solid var(--clay);background:rgba(191,78,30,0.07);border-radius:6px;font-size:12.5px;line-height:1.6">
-        <strong>À vérifier :</strong> ${unverified.map(escHtml).join(' · ')}<br>
-        <span style="color:var(--sub)">Ces références sont citées dans la réponse sans figurer dans les sources officielles récupérées par Baobab. Contrôlez-les avant de les reprendre.</span>
-      </div>` : '';
-    // Droit français : date des faits retenue pour choisir les versions des articles
-    const fd = data.facts_date;
-    const factsBanner = fd && fd.date ? `
-      <div style="margin:1rem 1rem 0;padding:10px 14px;border-left:3px solid var(--gold);background:rgba(191,140,30,0.08);border-radius:6px;font-size:13px;line-height:1.6">
-        <strong>Droit applicable aux faits du ${escHtml(frLongDate(fd.date))}</strong>${fd.precision === 'mois' ? ' (au mois près)' : fd.precision === 'annee' ? ' (à l’année près)' : ''} —
-        ${fd.origin === 'saisie' ? 'date saisie.' : 'date déduite de la question, <strong>à vérifier</strong> ; saisissez la « Date des faits » pour la corriger.'}
-        Les articles cités sont lus dans leur version en vigueur à cette date ; la version actuelle est signalée quand elle diffère.
-      </div>` : '';
-
-    const q = data.quota || {};
-    const quotaBadge = q.limit != null
-      ? `<div class="baobab-quota-badge">
-           Analyses restantes aujourd\'hui : <strong style="color:${q.remaining <= 1 ? 'var(--red)' : 'var(--gold)'}">${q.remaining} / ${q.limit}</strong>
-           ${q.remaining <= 1 ? ' · <span style="color:var(--gold)">Upgrader →</span>' : ''}
-         </div>`
-      : '';
-
-    const rtype = data.response_type || 'analyse';
-    if (data.fiche) {
-      const sourcesSection = allSources ? `
-        <div class="baobab-sources-block">
-          <div class="baobab-sources-title">
-            <span class="baobab-sources-icon">📚</span>
-            Sources (${sourceCount})
-          </div>
-          <div class="baobab-sources-grid">${allSources}</div>
-        </div>` : '';
-
-      let ficheHtml;
-      if (rtype === 'arret') {
-        ficheHtml = renderFicheArret(data.fiche);
-      } else if (rtype === 'loi') {
-        ficheHtml = renderFicheLoi(data.fiche);
-      } else if (rtype === 'question') {
-        ficheHtml = renderReponseQuestion(data.fiche);
-      } else {
-        ficheHtml = renderFicheAnalyse(data.fiche);
-      }
-      ficheHtml = renderProfessionalTrajectory(data.fiche) + ficheHtml;
-
-      result.innerHTML = `
-        <div class="baobab-fiche-wrapper">
-          <div class="baobab-fiche-header-band">
-            <span class="baobab-logo-text">BAOBAB</span>
-            <span class="baobab-fiche-tag">${
-              rtype === 'arret' ? 'Analyse Arrêt' :
-              rtype === 'loi' ? 'Texte de Loi' :
-              rtype === 'question' ? 'Réponse Juridique' :
-              'Analyse Doctrinale'
-            }</span>
-          </div>
-          ${factsBanner}
-          ${ficheHtml}
-          ${frVigilanceHtml(data.fiche.vigilance)}
-          ${unverifiedBox}
-          ${sourcesSection}
-          ${quotaBadge}
-        </div>`;
-    } else if (data.analysis) {
-      // Fallback texte si JSON invalide
-      result.innerHTML = `
-        <div class="baobab-fiche-wrapper">
-          <div class="baobab-fiche-header-band">
-            <span class="baobab-logo-text">BAOBAB</span>
-            <span class="baobab-fiche-tag">Analyse Juridique</span>
-          </div>
-          ${factsBanner}
-          <div class="card-block" style="margin:1rem">
-            <div style="white-space:pre-wrap;font-size:13px;line-height:1.8;color:var(--fg)">${escHtml(data.analysis)}</div>
-          </div>
-          ${unverifiedBox}
-          ${allSources ? `<div class="baobab-sources-block"><div class="baobab-sources-title"><span class="baobab-sources-icon">📚</span>Sources (${sourceCount})</div><div class="baobab-sources-grid">${allSources}</div></div>` : ''}
-          ${quotaBadge}
-        </div>`;
-    } else {
-      result.innerHTML = `
-        <div style="padding:14px;background:rgba(191,78,30,0.06);border:1px solid rgba(191,78,30,0.15);border-radius:8px;font-size:12px;color:var(--sub)">
-          Analyse IA non disponible — ajoutez ANTHROPIC_API_KEY dans les variables d\'environnement Vercel.
-        </div>`;
-    }
+    baobabCurrentResult = { kind: 'analyse', data };
+    baobabRenderAnalysis(data, result);
+    baobabSaveCurrent();
   })
   .catch(err => {
     progress.stop();
@@ -8357,6 +8357,436 @@ function analyserQuestion(opts = {}) {
     btn.disabled = false; btn.textContent = 'Analyser ma question →';
     result.scrollIntoView({ behavior: 'smooth', block: 'start' });
   });
+}
+
+function baobabRenderAnalysis(data, result) {
+
+  // Sources
+  const docs = (data.context_docs || []).map(d => `
+    <div class="baobab-source-card">
+      <div class="bsc-meta">${escHtml((d.type||'').replace(/_/g,' '))} · ${(d.corpus||'').toUpperCase()}${d.pays ? ' · '+escHtml(d.pays) : ''}${d.date_decision ? ' · '+d.date_decision : ''}</div>
+      <div class="bsc-titre">${escHtml(d.ref || d.titre)}</div>
+      ${d.titre && d.ref && d.titre !== d.ref ? `<div class="bsc-sous-titre">${escHtml(d.titre)}</div>` : ''}
+      ${d.resume ? `<div class="bsc-resume">${escHtml(d.resume)}</div>` : ''}
+      ${d.date_decision ? renderDecisionSearchJourney(d) : ''}
+      ${d.sanction ? `<div class="bsc-sanction">⚖ ${escHtml(d.sanction)}</div>` : ''}
+      <div style="display:flex;align-items:center;gap:8px;margin-top:6px">
+        <button class="bsc-read-btn" onclick="openSourceDoc('${d.id}')">Lire le texte →</button>
+        ${d.source_url ? `<a href="${d.source_url}" target="_blank" class="bsc-link">↗ Source externe</a>` : ''}
+      </div>
+    </div>`).join('');
+
+  // Sources officielles françaises (Légifrance, Judilibre) placées en tête
+  const official = (data.official_sources || []).map(s => `
+    <div class="baobab-source-card">
+      <div class="bsc-meta">${frSourceOrigin(s)}${s.source === 'legifrance' ? ' · ' + frSourceVersionLabel(s) : (frSolutionLabel(s.solution) ? ' · ' + escHtml(frSolutionLabel(s.solution)) : '')}${s.published ? (s.source === 'judilibre' ? ' · <strong>publiée au Bulletin</strong>' : ' · publiée') : ''}</div>
+      <div class="bsc-titre">${escHtml(s.ref)}</div>
+      <div class="bsc-resume">${escHtml((s.text || '').slice(0, 420))}${(s.text || '').length > 420 ? '…' : ''}</div>
+      <div style="display:flex;align-items:center;gap:8px;margin-top:6px">
+        <a href="${escHtml(s.url)}" target="_blank" rel="noopener" class="bsc-link">↗ ${s.source === 'judilibre' ? 'Lire la décision' : 'Lire sur Légifrance'}</a>
+      </div>
+    </div>`).join('');
+  const sourceCount = (data.official_sources || []).length + (data.context_docs || []).length;
+  const allSources = official + docs;
+  // Droit français : citations de la réponse absentes des sources officielles récupérées
+  const unverified = data.unverified_citations || [];
+  const unverifiedBox = unverified.length ? `
+    <div style="margin:0 1rem 1rem;padding:10px 14px;border-left:3px solid var(--clay);background:rgba(191,78,30,0.07);border-radius:6px;font-size:12.5px;line-height:1.6">
+      <strong>À vérifier :</strong> ${unverified.map(escHtml).join(' · ')}<br>
+      <span style="color:var(--sub)">Ces références sont citées dans la réponse sans figurer dans les sources officielles récupérées par Baobab. Contrôlez-les avant de les reprendre.</span>
+    </div>` : '';
+  // Droit français : date des faits retenue pour choisir les versions des articles
+  const fd = data.facts_date;
+  const factsBanner = fd && fd.date ? `
+    <div style="margin:1rem 1rem 0;padding:10px 14px;border-left:3px solid var(--gold);background:rgba(191,140,30,0.08);border-radius:6px;font-size:13px;line-height:1.6">
+      <strong>Droit applicable aux faits du ${escHtml(frLongDate(fd.date))}</strong>${fd.precision === 'mois' ? ' (au mois près)' : fd.precision === 'annee' ? ' (à l’année près)' : ''} —
+      ${fd.origin === 'saisie' ? 'date saisie.' : 'date déduite de la question, <strong>à vérifier</strong> ; saisissez la « Date des faits » pour la corriger.'}
+      Les articles cités sont lus dans leur version en vigueur à cette date ; la version actuelle est signalée quand elle diffère.
+    </div>` : '';
+
+  const q = data.quota || {};
+  const quotaBadge = q.limit != null
+    ? `<div class="baobab-quota-badge">
+         Analyses restantes aujourd\'hui : <strong style="color:${q.remaining <= 1 ? 'var(--red)' : 'var(--gold)'}">${q.remaining} / ${q.limit}</strong>
+         ${q.remaining <= 1 ? ' · <span style="color:var(--gold)">Upgrader →</span>' : ''}
+       </div>`
+    : '';
+
+  const rtype = data.response_type || 'analyse';
+  if (data.fiche) {
+    const sourcesSection = allSources ? `
+      <div class="baobab-sources-block">
+        <div class="baobab-sources-title">
+          <span class="baobab-sources-icon">📚</span>
+          Sources (${sourceCount})
+        </div>
+        <div class="baobab-sources-grid">${allSources}</div>
+      </div>` : '';
+
+    let ficheHtml;
+    if (rtype === 'arret') {
+      ficheHtml = renderFicheArret(data.fiche);
+    } else if (rtype === 'loi') {
+      ficheHtml = renderFicheLoi(data.fiche);
+    } else if (rtype === 'question') {
+      ficheHtml = renderReponseQuestion(data.fiche);
+    } else {
+      ficheHtml = renderFicheAnalyse(data.fiche);
+    }
+    ficheHtml = renderProfessionalTrajectory(data.fiche) + ficheHtml;
+
+    result.innerHTML = `
+      <div class="baobab-fiche-wrapper">
+        <div class="baobab-fiche-header-band">
+          <span class="baobab-logo-text">BAOBAB</span>
+          <span class="baobab-fiche-tag">${
+            rtype === 'arret' ? 'Analyse Arrêt' :
+            rtype === 'loi' ? 'Texte de Loi' :
+            rtype === 'question' ? 'Réponse Juridique' :
+            'Analyse Doctrinale'
+          }</span>
+        </div>
+        ${baobabResultActions()}
+        ${factsBanner}
+        ${ficheHtml}
+        ${frVigilanceHtml(data.fiche.vigilance)}
+        ${unverifiedBox}
+        ${sourcesSection}
+        ${quotaBadge}
+      </div>`;
+  } else if (data.analysis) {
+    // Fallback texte si JSON invalide
+    result.innerHTML = `
+      <div class="baobab-fiche-wrapper">
+        <div class="baobab-fiche-header-band">
+          <span class="baobab-logo-text">BAOBAB</span>
+          <span class="baobab-fiche-tag">Analyse Juridique</span>
+        </div>
+        ${baobabResultActions()}
+        ${factsBanner}
+        <div class="card-block" style="margin:1rem">
+          <div style="white-space:pre-wrap;font-size:13px;line-height:1.8;color:var(--fg)">${escHtml(data.analysis)}</div>
+        </div>
+        ${unverifiedBox}
+        ${allSources ? `<div class="baobab-sources-block"><div class="baobab-sources-title"><span class="baobab-sources-icon">📚</span>Sources (${sourceCount})</div><div class="baobab-sources-grid">${allSources}</div></div>` : ''}
+        ${quotaBadge}
+      </div>`;
+  } else {
+    result.innerHTML = `
+      <div style="padding:14px;background:rgba(191,78,30,0.06);border:1px solid rgba(191,78,30,0.15);border-radius:8px;font-size:12px;color:var(--sub)">
+        Analyse IA non disponible — ajoutez ANTHROPIC_API_KEY dans les variables d\'environnement Vercel.
+      </div>`;
+  }
+}
+
+// ── Export et impression du résultat affiché (lot D2) ───────────────────────
+let baobabCurrentResult = null;
+
+function baobabResultActions() {
+  return `<div class="result-actions">
+    <span class="result-saved" id="result-saved"></span>
+    <button class="result-action" onclick="cabFileMenu(this)" title="Ranger cette analyse dans un dossier client">📁 Ranger dans un dossier</button>
+    <button class="result-action" onclick="baobabExportWord(this)" title="Document Word modifiable, avec les sources et les délais">⬇ Word</button>
+    <button class="result-action" onclick="baobabPrintResult()" title="Impression, ou « Enregistrer au format PDF » dans la fenêtre d'impression">🖨 Imprimer / PDF</button>
+  </div>`;
+}
+
+async function baobabExportWord(btn) {
+  if (!baobabCurrentResult) return;
+  const label = btn.textContent;
+  btn.disabled = true; btn.textContent = 'Préparation…';
+  try {
+    const r = await fetch('/api/v1/legal/export/docx', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-User-Token': state.token || '' },
+      body: JSON.stringify(baobabCurrentResult),
+    });
+    if (!r.ok) throw new Error(r.status === 401 ? 'session expirée' : `erreur ${r.status}`);
+    const name = (r.headers.get('Content-Disposition') || '').match(/filename="([^"]+)"/)?.[1] || 'Baobab.docx';
+    const url = URL.createObjectURL(await r.blob());
+    const a = document.createElement('a');
+    a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 2000);
+    btn.textContent = 'Téléchargé ✓';
+    setTimeout(() => { btn.textContent = label; }, 1800);
+  } catch (e) {
+    btn.textContent = 'Échec : ' + e.message;
+    setTimeout(() => { btn.textContent = label; }, 2500);
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+function baobabPrintResult() {
+  document.body.classList.add('result-printing');
+  window.print();
+  setTimeout(() => document.body.classList.remove('result-printing'), 500);
+}
+
+// ── Historique, dossiers clients et échéances (lot D3-D4) ───────────────────
+// Données du cabinet, sur le serveur (D-010) : chaque analyse ou qualification est enregistrée
+// dans l'historique (50 dernières non rangées) ; rangée dans un dossier, elle est conservée.
+async function cabApi(path, opts = {}) {
+  const r = await fetch('/api/v1' + path, {
+    ...opts,
+    headers: { 'Content-Type': 'application/json', 'X-User-Token': state.token || '', ...(opts.headers || {}) },
+  });
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(typeof data.detail === 'string' ? data.detail : `Erreur ${r.status}`);
+  return data;
+}
+
+function cabSavedLabel(text) {
+  const el = document.getElementById('result-saved');
+  if (el) el.textContent = text;
+}
+
+async function baobabSaveCurrent() {
+  const cur = baobabCurrentResult;
+  if (!cur || cur.result_id) return;
+  try {
+    const saved = await cabApi('/legal/history', { method: 'POST', body: JSON.stringify({ kind: cur.kind, data: cur.data }) });
+    cur.result_id = saved.result_id;
+    cabSavedLabel('Enregistré dans l’historique');
+  } catch (e) {
+    cabSavedLabel('Non enregistré dans l’historique');
+  }
+}
+
+function cabDate(iso) {
+  const d = new Date(iso);
+  return isNaN(d) ? '' : d.toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit', year: 'numeric' }) + ' ' + d.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
+}
+
+function cabDay(iso) {
+  const d = new Date(String(iso).slice(0, 10) + 'T00:00:00');
+  return isNaN(d) ? escHtml(iso) : d.toLocaleDateString('fr-FR', { day: '2-digit', month: 'long', year: 'numeric' });
+}
+
+let cabView = null;
+let cabDossiersCache = [];
+
+function cabShow(view) {
+  const panel = document.getElementById('cab-panel');
+  if (cabView === view && !panel.classList.contains('hidden')) { panel.classList.add('hidden'); cabView = null; return; }
+  cabView = view;
+  panel.classList.remove('hidden');
+  if (view === 'historique') cabHistory();
+  else if (view === 'dossiers') cabDossiers();
+  else cabDeadlines();
+}
+
+function cabError(e) {
+  return `<div class="cab-empty" style="color:var(--red)">${escHtml(e.message || String(e))}</div>`;
+}
+
+function cabResultRow(r, inDossier = false) {
+  const names = Object.fromEntries(cabDossiersCache.map(d => [d.dossier_id, d.nom]));
+  return `<div class="cab-row">
+    <div class="cab-row-main" onclick="cabOpen('${escHtml(r.result_id)}')">
+      <div class="cab-row-title">${escHtml(r.titre)}</div>
+      <div class="cab-row-sub">${r.kind === 'qualification' ? 'Qualification' : 'Analyse'} · ${cabDate(r.created_at)}${r.nb_echeances ? ` · ${r.nb_echeances} échéance(s)` : ''}${!inDossier && r.dossier_id ? ` · 📁 ${escHtml(names[r.dossier_id] || 'dossier')}` : ''}</div>
+    </div>
+    <button class="cab-mini" onclick="cabOpen('${escHtml(r.result_id)}')">Ouvrir</button>
+    ${inDossier ? `<button class="cab-mini" onclick="cabUnfile('${escHtml(r.result_id)}')" title="Retirer du dossier (retour dans l’historique)">Retirer</button>` : ''}
+    <button class="cab-mini cab-danger" onclick="cabDeleteResult('${escHtml(r.result_id)}')" title="Suppression définitive">Supprimer</button>
+  </div>`;
+}
+
+async function cabHistory(q = '') {
+  const panel = document.getElementById('cab-panel');
+  panel.innerHTML = `<div class="cab-head"><strong>Historique du cabinet</strong>
+      <input id="cab-q" class="cab-input" placeholder="Rechercher dans les titres et les questions" value="${escHtml(q)}" onkeydown="if(event.key==='Enter')cabHistory(this.value)">
+      <button class="cab-mini" onclick="cabHistory(document.getElementById('cab-q').value)">Rechercher</button></div>
+    <div class="cab-note">Les 50 dernières analyses et qualifications non rangées sont conservées ; celles rangées dans un dossier le restent jusqu’à leur suppression.</div>
+    <div id="cab-list"><div class="cab-empty">Chargement…</div></div>`;
+  try {
+    const [{ results }, { dossiers }] = await Promise.all([
+      cabApi('/legal/history' + (q ? '?q=' + encodeURIComponent(q) : '')), cabApi('/legal/dossiers')]);
+    cabDossiersCache = dossiers;
+    document.getElementById('cab-list').innerHTML = results.length ? results.map(r => cabResultRow(r)).join('') : '<div class="cab-empty">Aucune analyse enregistrée.</div>';
+  } catch (e) { document.getElementById('cab-list').innerHTML = cabError(e); }
+}
+
+async function cabOpen(resultId) {
+  const result = document.getElementById('legal-result');
+  try {
+    const row = await cabApi('/legal/history/' + encodeURIComponent(resultId));
+    baobabCurrentResult = { kind: row.kind, data: row.data, result_id: row.result_id };
+    result.classList.remove('hidden');
+    if (row.kind === 'qualification') {
+      window.__qualification = { facts: row.data.facts, data: row.data };
+      result.innerHTML = baobabResultActions() + renderQualification(row.data);
+    } else {
+      baobabRenderAnalysis(row.data, result);
+    }
+    cabSavedLabel(`Enregistré le ${cabDate(row.created_at)}`);
+    result.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  } catch (e) { alert('Ouverture impossible : ' + e.message); }
+}
+
+async function cabDeleteResult(resultId) {
+  if (!confirm('Supprimer définitivement cette analyse ? Elle ne pourra pas être récupérée.')) return;
+  try {
+    await cabApi('/legal/history/' + encodeURIComponent(resultId), { method: 'DELETE' });
+    if (baobabCurrentResult?.result_id === resultId) baobabCurrentResult.result_id = null;
+    cabRefresh();
+  } catch (e) { alert('Suppression impossible : ' + e.message); }
+}
+
+async function cabUnfile(resultId) {
+  try {
+    await cabApi('/legal/history/' + encodeURIComponent(resultId), { method: 'PATCH', body: JSON.stringify({ dossier_id: null }) });
+    cabRefresh();
+  } catch (e) { alert(e.message); }
+}
+
+function cabRefresh() {
+  if (cabView === 'historique') cabHistory(document.getElementById('cab-q')?.value || '');
+  else if (cabView === 'dossiers') cabDossiers();
+  else if (cabView?.startsWith('dossier:')) cabDossier(cabView.slice(8));
+  else if (cabView === 'echeances') cabDeadlines();
+}
+
+async function cabDossiers() {
+  cabView = 'dossiers';
+  const panel = document.getElementById('cab-panel');
+  panel.innerHTML = `<div class="cab-head"><strong>Dossiers clients</strong></div>
+    <div class="cab-form">
+      <input id="cab-new-nom" class="cab-input" placeholder="Nom du dossier (ex. Dupont c/ Garage Martin)" maxlength="200">
+      <input id="cab-new-ref" class="cab-input" style="max-width:180px" placeholder="Référence interne" maxlength="100">
+      <button class="cab-mini cab-primary" onclick="cabCreateDossier()">Créer le dossier</button>
+    </div>
+    <div id="cab-list"><div class="cab-empty">Chargement…</div></div>`;
+  try {
+    const { dossiers } = await cabApi('/legal/dossiers');
+    cabDossiersCache = dossiers;
+    document.getElementById('cab-list').innerHTML = dossiers.length ? dossiers.map(d => `
+      <div class="cab-row">
+        <div class="cab-row-main" onclick="cabDossier('${escHtml(d.dossier_id)}')">
+          <div class="cab-row-title">📁 ${escHtml(d.nom)}${d.reference ? ` <span class="cab-ref">${escHtml(d.reference)}</span>` : ''}</div>
+          <div class="cab-row-sub">${d.nb_resultats} analyse(s) · modifié le ${cabDate(d.updated_at)}</div>
+        </div>
+        <button class="cab-mini" onclick="cabDossier('${escHtml(d.dossier_id)}')">Ouvrir</button>
+      </div>`).join('') : '<div class="cab-empty">Aucun dossier. Créez-en un, puis rangez-y vos analyses avec « 📁 Ranger dans un dossier ».</div>';
+  } catch (e) { document.getElementById('cab-list').innerHTML = cabError(e); }
+}
+
+async function cabCreateDossier(fileAfter = false) {
+  const nom = (document.getElementById('cab-new-nom')?.value || '').trim();
+  if (!nom) { alert('Indiquez le nom du dossier.'); return null; }
+  try {
+    const d = await cabApi('/legal/dossiers', { method: 'POST', body: JSON.stringify({ nom, reference: document.getElementById('cab-new-ref')?.value || null }) });
+    if (!fileAfter) cabDossiers();
+    return d;
+  } catch (e) { alert('Création impossible : ' + e.message); return null; }
+}
+
+async function cabDossier(dossierId) {
+  cabView = 'dossier:' + dossierId;
+  const panel = document.getElementById('cab-panel');
+  panel.innerHTML = '<div class="cab-empty">Chargement…</div>';
+  try {
+    const [{ dossiers }, { results }, { echeances }] = await Promise.all([
+      cabApi('/legal/dossiers'), cabApi('/legal/history?dossier_id=' + encodeURIComponent(dossierId)), cabApi('/legal/echeances')]);
+    cabDossiersCache = dossiers;
+    const d = dossiers.find(x => x.dossier_id === dossierId);
+    if (!d) { cabDossiers(); return; }
+    const own = echeances.filter(e => e.dossier_id === dossierId);
+    panel.innerHTML = `<div class="cab-head"><button class="cab-mini" onclick="cabDossiers()">← Dossiers</button>
+        <strong>📁 ${escHtml(d.nom)}</strong>${d.reference ? `<span class="cab-ref">${escHtml(d.reference)}</span>` : ''}</div>
+      <div class="cab-label">Notes du dossier</div>
+      <textarea id="cab-notes" class="cab-input" rows="3" style="width:100%" placeholder="Parties, juridiction, pièces, prochaines étapes…">${escHtml(d.notes || '')}</textarea>
+      <div style="display:flex;gap:8px;align-items:center;margin:6px 0 10px">
+        <button class="cab-mini cab-primary" onclick="cabSaveNotes('${escHtml(dossierId)}')">Enregistrer les notes</button>
+        <span id="cab-notes-msg" class="cab-row-sub"></span></div>
+      ${own.length ? `<div class="cab-label">Échéances du dossier</div>${cabDeadlineTable(own, false)}` : ''}
+      <div class="cab-label">Analyses et qualifications (${results.length})</div>
+      ${results.length ? results.map(r => cabResultRow(r, true)).join('') : '<div class="cab-empty">Aucune analyse rangée dans ce dossier.</div>'}
+      <div style="margin-top:12px;text-align:right"><button class="cab-mini cab-danger" onclick="cabDeleteDossier('${escHtml(dossierId)}', ${results.length})">Supprimer le dossier</button></div>`;
+  } catch (e) { panel.innerHTML = cabError(e); }
+}
+
+async function cabSaveNotes(dossierId) {
+  try {
+    await cabApi('/legal/dossiers/' + encodeURIComponent(dossierId), { method: 'PATCH', body: JSON.stringify({ notes: document.getElementById('cab-notes').value }) });
+    document.getElementById('cab-notes-msg').textContent = 'Notes enregistrées ✓';
+  } catch (e) { document.getElementById('cab-notes-msg').textContent = 'Échec : ' + e.message; }
+}
+
+async function cabDeleteDossier(dossierId, count) {
+  if (!confirm(`Supprimer définitivement ce dossier${count ? ` et ses ${count} analyse(s)` : ''} ? Rien ne pourra être récupéré.`)) return;
+  try {
+    await cabApi('/legal/dossiers/' + encodeURIComponent(dossierId), { method: 'DELETE' });
+    if (baobabCurrentResult) baobabCurrentResult.result_id = null;
+    cabDossiers();
+  } catch (e) { alert('Suppression impossible : ' + e.message); }
+}
+
+const CAB_ETATS = { expire: ['expiré', 'cab-expire'], proche: ['échéance proche', 'cab-proche'], en_cours: ['en cours', 'cab-encours'] };
+
+function cabDeadlineTable(items, withDossier = true) {
+  return `<table class="cab-table"><thead><tr><th>Échéance</th><th>Délai</th>${withDossier ? '<th>Dossier</th>' : ''}<th>État</th><th></th></tr></thead><tbody>${items.map(e => {
+    const st = CAB_ETATS[e.etat] || CAB_ETATS.en_cours;
+    const left = e.etat === 'expire' ? `depuis ${-e.jours_restants} j` : `dans ${e.jours_restants} j`;
+    return `<tr><td><strong>${cabDay(e.echeance)}</strong></td>
+      <td>${escHtml(e.objet)}${e.duree ? ` · ${escHtml(e.duree)}` : ''}${e.piste ? `<div class="cab-row-sub">${escHtml(e.piste)}</div>` : ''}</td>
+      ${withDossier ? `<td>${escHtml(e.dossier || '')}</td>` : ''}
+      <td><span class="cab-etat ${st[1]}">${st[0]}</span> <span class="cab-row-sub">${left}</span></td>
+      <td><button class="cab-mini" onclick="cabOpen('${escHtml(e.result_id)}')">Analyse</button></td></tr>`;
+  }).join('')}</tbody></table>`;
+}
+
+async function cabDeadlines() {
+  cabView = 'echeances';
+  const panel = document.getElementById('cab-panel');
+  panel.innerHTML = '<div class="cab-head"><strong>Échéances des dossiers</strong></div><div id="cab-list"><div class="cab-empty">Chargement…</div></div>';
+  try {
+    const { echeances } = await cabApi('/legal/echeances');
+    document.getElementById('cab-list').innerHTML = (echeances.length ? cabDeadlineTable(echeances) : '<div class="cab-empty">Aucune échéance : les délais calculés des analyses rangées dans un dossier apparaissent ici.</div>')
+      + '<div class="cab-note">Dates calculées par Baobab à partir des faits indiqués : vérifiez le point de départ et les causes d’interruption ou de suspension.</div>';
+  } catch (e) { document.getElementById('cab-list').innerHTML = cabError(e); }
+}
+
+// Menu « Ranger dans un dossier » sous la barre d'actions du résultat
+async function cabFileMenu(btn) {
+  const existing = document.getElementById('cab-file-menu');
+  if (existing) { existing.remove(); return; }
+  if (!baobabCurrentResult) return;
+  const menu = document.createElement('div');
+  menu.id = 'cab-file-menu';
+  menu.className = 'cab-file-menu';
+  menu.innerHTML = '<div class="cab-empty">Chargement…</div>';
+  btn.closest('.result-actions').after(menu);
+  try {
+    const { dossiers } = await cabApi('/legal/dossiers');
+    cabDossiersCache = dossiers;
+    menu.innerHTML = `${dossiers.map(d => `<button class="cab-file-item" onclick="cabFileCurrent('${escHtml(d.dossier_id)}')">📁 ${escHtml(d.nom)}${d.reference ? ` · ${escHtml(d.reference)}` : ''}</button>`).join('')}
+      <div class="cab-form" style="margin-top:6px">
+        <input id="cab-new-nom" class="cab-input" placeholder="Nouveau dossier : nom" maxlength="200">
+        <input id="cab-new-ref" class="cab-input" style="max-width:150px" placeholder="Référence" maxlength="100">
+        <button class="cab-mini cab-primary" onclick="cabFileInNew()">Créer et ranger</button>
+      </div>`;
+  } catch (e) { menu.innerHTML = cabError(e); }
+}
+
+async function cabFileCurrent(dossierId) {
+  const cur = baobabCurrentResult;
+  if (!cur) return;
+  try {
+    if (!cur.result_id) await baobabSaveCurrent();
+    if (!cur.result_id) throw new Error('analyse non enregistrée');
+    await cabApi('/legal/history/' + encodeURIComponent(cur.result_id), { method: 'PATCH', body: JSON.stringify({ dossier_id: dossierId }) });
+    const d = cabDossiersCache.find(x => x.dossier_id === dossierId);
+    document.getElementById('cab-file-menu')?.remove();
+    cabSavedLabel(`Rangé dans « ${d ? d.nom : 'le dossier'} »`);
+    if (cabView) cabRefresh();
+  } catch (e) { alert('Rangement impossible : ' + e.message); }
+}
+
+async function cabFileInNew() {
+  const d = await cabCreateDossier(true);
+  if (d) { cabDossiersCache.push(d); await cabFileCurrent(d.dossier_id); }
 }
 
 // ── Analyse progressive (lot C) ─────────────────────────────────────────────
