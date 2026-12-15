@@ -121,3 +121,13 @@ def test_extraction_keeps_published_decisions_with_their_summary(tmp_path):
     assert row["numbers"] == ["96-14.258"] and row["chamber"] == "civ1" and row["solution"] == "Rejet"
     assert row["titrage"] == "AVOCAT - Discipline" and row["sommaire"] == "Il appartient au juge…"
     assert row["cited"] == ["Loi 95-884 1995-08-03 art. 14"]
+
+
+def test_local_index_needs_three_keywords_even_with_a_long_list():
+    roots = legal_fr._keyword_roots("garage voiture occasion vice caché joint culasse compteur kilométrage conformité")
+    assert len(roots) == 10
+    relevant = {"text": "VENTE - Garantie - Vices cachés - Véhicule d'occasion", "ref": ""}  # vice, cache, occasi
+    off_topic = {"text": "ACCIDENT DE LA CIRCULATION - Véhicule à moteur - Garde - Transfert", "ref": ""}
+    assert not legal_fr._on_topic(relevant, roots)            # règle stricte : 5 mots-clés exigés
+    assert legal_fr._on_topic(relevant, roots, loose=True)    # index local : 3 suffisent
+    assert not legal_fr._on_topic(off_topic, roots, loose=True)

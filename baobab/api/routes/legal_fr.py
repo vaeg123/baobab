@@ -515,14 +515,19 @@ def _keyword_roots(keywords: str) -> list[str]:
     return list(dict.fromkeys(w[:6] for w in words if w not in _STOPWORDS))
 
 
-def _on_topic(decision: dict, roots: list[str]) -> bool:
+def _on_topic(decision: dict, roots: list[str], loose: bool = False) -> bool:
     """Une décision repêchée par une recherche large (formation solennelle, Bulletin, cour d'appel)
-    n'est gardée que si son résumé contient la plupart des mots-clés de la question."""
+    n'est gardée que si son résumé contient la plupart des mots-clés de la question.
+    loose : sommaire court de l'index local, déjà classé par nombre de mots communs ; 3 mots-clés
+    suffisent quelle que soit la longueur de la liste."""
     if not roots:
         return True
     text = _fold_text(f"{decision.get('text', '')} {decision.get('ref', '')}")
     found = sum(1 for root in roots if root in text)
-    return found >= max(2, (len(roots) + 1) // 2) if len(roots) > 1 else found == 1
+    needed = max(2, (len(roots) + 1) // 2)
+    if loose:
+        needed = min(needed, 3)
+    return found >= needed if len(roots) > 1 else found == 1
 
 
 _POURVOI = re.compile(r"\d{2}-\d{2}\.\d{3}")
@@ -636,7 +641,7 @@ async def _gather_decisions(keywords: str, chamber: str | None, courts: list[str
     if "constit" in courts:
         plan.append((_constit_decisions(keywords), 1, False))
     # index local des arrêts publiés au Bulletin : sans appel aux API PISTE
-    plan.append((_local_decision_search(keywords, chamber, 4), 2, True))
+    plan.append((_local_decision_search(keywords, chamber, 6), 2, "loose"))
     if "ca" in courts:
         plan.append((_search_decisions(keywords, None, 4, operator="and", jurisdiction="ca"), 2, True))
     groups = await asyncio.gather(*[search for search, _, _ in plan], return_exceptions=True)
@@ -648,7 +653,7 @@ async def _gather_decisions(keywords: str, chamber: str | None, courts: list[str
         for decision in group if isinstance(group, list) else []:
             # même arrêt venu de Judilibre et de l'index local : identifiants différents, même numéro
             numbers = set(re.findall(r"\d{2}-\d{2}\.\d{3}", decision.get("ref") or ""))
-            if decision["id"] in seen or numbers & seen or (broad and not _on_topic(decision, roots)):
+            if decision["id"] in seen or numbers & seen or (broad and not _on_topic(decision, roots, loose=broad == "loose")):
                 continue
             if kept >= cap:
                 break
