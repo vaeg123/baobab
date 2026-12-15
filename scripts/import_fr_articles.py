@@ -11,6 +11,9 @@
     python scripts/import_fr_articles.py jurisprudence FICHIER.jsonl.gz [--depuis AAAA-MM-JJ]
         Crée la table legal_fr_decisions si besoin (migration 023) puis insère ou met à jour
         l'index de jurisprudence produit par extract_dila_juri.py.
+    python scripts/import_fr_articles.py tester
+        Lecture seule : exécute sur la base les fonctions de Baobab qui lisent l'index
+        de jurisprudence (numéro de pourvoi, recherche par mots, Conseil constitutionnel).
 """
 
 import asyncio
@@ -26,6 +29,7 @@ import asyncpg
 
 ROOT = Path(__file__).resolve().parents[1]
 MIGRATION = ROOT / "baobab" / "db" / "migrations" / "022_french_code_articles.sql"
+NUM_MIGRATION = ROOT / "baobab" / "db" / "migrations" / "024_french_article_num_length.sql"
 COLUMNS = ["legiarti_id", "code_key", "legitext_id", "num", "status", "valid_from", "valid_until",
            "section_path", "content", "nota", "modified_by", "content_sha256", "source_archive"]
 BATCH = 2000
@@ -61,10 +65,47 @@ def read_clipboard() -> str:
         return ""
 
 
+INTERACTIVE = sys.stdin is not None and sys.stdin.isatty() and "--oui" not in sys.argv
+
+
+def ask(prompt: str) -> str | None:
+    """Saisie au clavier ; None si le terminal n'en transmet pas (commande « ! » de Claude Code)."""
+    global INTERACTIVE
+    if not INTERACTIVE:
+        return None
+    try:
+        return input(prompt)
+    except EOFError:
+        INTERACTIVE = False
+        print()
+        return None
+
+
+def confirm(question: str) -> bool:
+    """Confirmation avant écriture : saisie « oui », ou option --oui quand le terminal
+    n'accepte pas de saisie (commande lancée depuis Claude Code avec « ! »)."""
+    if "--oui" in sys.argv:
+        print(question + " oui (option --oui)")
+        return True
+    if not INTERACTIVE:
+        print(question + " → relancez avec l'option --oui pour confirmer.")
+        return False
+    answer = ask(question + " Tapez oui pour confirmer : ")
+    if answer is None:
+        print("→ saisie impossible dans ce terminal : relancez avec l'option --oui pour confirmer.")
+        return False
+    return answer.strip().lower() in {"oui", "o"}
+
+
 async def connect() -> asyncpg.Connection:
-    print("1. Sur Vercel (projet baobab, Settings > Environment Variables), copiez la valeur de DATABASE_URL.")
-    input("2. Revenez ici et appuyez sur Entrée (inutile de coller) : ")
+    if INTERACTIVE:
+        print("1. Sur Vercel (projet baobab, Settings > Environment Variables), copiez la valeur de DATABASE_URL.")
+        ask("2. Revenez ici et appuyez sur Entrée (inutile de coller) : ")
+    if not INTERACTIVE:
+        print("Adresse de la base lue dans le presse-papiers (copiez DATABASE_URL depuis Vercel avant de lancer).")
     url = read_clipboard()
+    if not url.strip().startswith(("postgres://", "postgresql://", "postgresql+asyncpg://")) and not INTERACTIVE:
+        sys.exit("Le presse-papiers ne contient pas une adresse de base PostgreSQL : copiez DATABASE_URL depuis Vercel puis relancez.")
     if not url.strip().startswith(("postgres://", "postgresql://", "postgresql+asyncpg://")):
         print("\nLe presse-papiers ne contient pas une adresse de base PostgreSQL.")
         url = getpass.getpass("Collez-la par clic droit puis Entrée (rien ne s'affiche) : ")
@@ -103,11 +144,11 @@ async def import_file(conn: asyncpg.Connection, path: Path) -> None:
     await report(conn)
     total = sum(1 for _ in gzip.open(path, "rt", encoding="utf-8"))
     print(f"\nFichier : {path.name}, {total:,} versions d'articles.")
-    answer = input("Créer la table si besoin et importer ? Tapez oui pour confirmer : ").strip().lower()
-    if answer not in {"oui", "o"}:
+    if not confirm("Créer la table si besoin et importer ?"):
         sys.exit("Import annulé, rien n'a été modifié.")
     async with conn.transaction():
         await conn.execute(MIGRATION.read_text(encoding="utf-8"))
+        await conn.execute(NUM_MIGRATION.read_text(encoding="utf-8"))
     done = 0
     batch: list[tuple] = []
     rows = read_rows(path)
@@ -153,8 +194,7 @@ async def import_decisions(conn: asyncpg.Connection, path: Path, since: str | No
     await report(conn)
     total = sum(1 for _ in read_decisions(path, since))
     print(f"\nFichier : {path.name}, {total:,} décisions" + (f" depuis le {since}" if since else "") + ".")
-    answer = input("Créer la table si besoin et importer ? Tapez oui pour confirmer : ").strip().lower()
-    if answer not in {"oui", "o"}:
+    if not confirm("Créer la table si besoin et importer ?"):
         sys.exit("Import annulé, rien n'a été modifié.")
     async with conn.transaction():
         await conn.execute(DECISIONS_MIGRATION.read_text(encoding="utf-8"))
@@ -181,13 +221,59 @@ async def import_decisions(conn: asyncpg.Connection, path: Path, since: str | No
     await report(conn)
 
 
+async def test_index() -> None:
+    """Fonctions de production (baobab.api.routes.legal_fr) exécutées sur la base réelle."""
+    import os
+    import time
+
+    sys.path.insert(0, str(ROOT))
+    import logging
+
+    logging.basicConfig(level=logging.WARNING, format="     cause : %(message)s")
+    from baobab.api.routes import legal, legal_fr
+
+    legal.DATABASE_URL = os.environ["DATABASE_URL"]  # lue à l'import du module en production
+
+    checks = [
+        ("pourvoi 76-13.470", legal_fr._local_decision_by_number("76-13.470")),
+        ("pourvoi 99-43.334", legal_fr._local_decision_by_number("99-43.334")),
+        ("mots « vices cachés délai » (civ1)", legal_fr._local_decision_search("vices cachés délai", "civ1", 3)),
+        ("mots « clause non-concurrence contrepartie financière »", legal_fr._local_decision_search("clause non-concurrence contrepartie financière", None, 3)),
+        ("Conseil constitutionnel « garde à vue »", legal_fr._local_decision_search("garde à vue", None, 2, jurisdiction="constit")),
+    ]
+    for label, call in checks:
+        start = time.perf_counter()
+        found = await call
+        ms = round((time.perf_counter() - start) * 1000)
+        if found is None:
+            print(f"✗ {label} : ERREUR (requête refusée ou table absente)")
+            continue
+        print(f"✓ {label} : {len(found)} résultat(s), {ms} ms")
+        for d in found[:3]:
+            print(f"     {d['ref']} — {(d['text'] or '')[:90]}")
+    del os.environ["DATABASE_URL"]
+
+
 async def main() -> None:
-    if len(sys.argv) < 2 or sys.argv[1] not in {"verifier", "importer", "jurisprudence"}:
+    for stream in (sys.stdout, sys.stderr):  # accents lisibles dans le terminal Windows
+        try:
+            stream.reconfigure(encoding="utf-8")
+        except (AttributeError, ValueError):
+            pass
+    if len(sys.argv) < 2 or sys.argv[1] not in {"verifier", "importer", "jurisprudence", "tester"}:
         sys.exit(__doc__)
     if sys.argv[1] in {"importer", "jurisprudence"} and (len(sys.argv) < 3 or not Path(sys.argv[2]).is_file()):
         sys.exit("Indiquez le fichier .jsonl.gz produit par extract_dila_legi.py ou extract_dila_juri.py.")
     since = sys.argv[sys.argv.index("--depuis") + 1] if "--depuis" in sys.argv else None
     print("=== BAOBAB — articles de codes français (DILA) ===\n")
+    if sys.argv[1] == "tester":
+        import os
+        url = read_clipboard()
+        if not url.strip().startswith(("postgres://", "postgresql://", "postgresql+asyncpg://")):
+            sys.exit("Le presse-papiers ne contient pas une adresse de base PostgreSQL : copiez DATABASE_URL depuis Vercel puis relancez.")
+        os.environ["DATABASE_URL"] = normalize(url)  # en mémoire du processus seulement
+        await test_index()
+        return
     conn = await connect()
     try:
         if sys.argv[1] == "verifier":

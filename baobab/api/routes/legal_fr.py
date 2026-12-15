@@ -13,6 +13,7 @@ Sécurité : les credentials PISTE restent côté serveur.
 """
 
 import asyncio
+import logging
 import datetime
 from collections import OrderedDict
 import os
@@ -60,6 +61,7 @@ from baobab.core.french_law import _clean as _clean_text
 from baobab.core.french_law import _fold as _fold_text
 from baobab.core.french_law import local_article_sheet, local_article_source, pick_version
 
+_LOG = logging.getLogger("baobab.legal_fr")
 router = APIRouter(tags=["droit-français"])
 
 # Segment de ressource Légifrance : alphanumérique, tirets, underscores et
@@ -547,7 +549,8 @@ async def _local_decisions(sql: str, *args) -> list[dict] | None:
     try:
         rows = await conn.fetch(sql, *args)
         return [d for d in (local_decision_source(dict(row)) for row in rows) if d]
-    except Exception:  # table pas encore créée
+    except Exception as exc:  # table pas encore créée, ou requête refusée : visible dans les journaux
+        _LOG.warning("Index local de jurisprudence indisponible : %s: %s", exc.__class__.__name__, str(exc)[:200])
         return None
     finally:
         await conn.close()
@@ -565,11 +568,16 @@ async def _local_decision_search(keywords: str, chamber: str | list | None = Non
     sommaire contiennent tous les mots-clés ; les plus pertinents, puis les plus récents."""
     chambers = [chamber] if isinstance(chamber, str) else list(chamber or [])
     return await _local_decisions(
-        """SELECT *, ts_rank(french_decision_tsv(titrage, sommaire), q) AS rank
-           FROM legal_fr_decisions, plainto_tsquery('french', $1) AS q
-           WHERE french_decision_tsv(titrage, sommaire) @@ q AND jurisdiction = $2
-             AND (cardinality($3::text[]) = 0 OR chamber = ANY($3::text[]))
-           ORDER BY rank DESC, decision_date DESC LIMIT $4""",
+        """SELECT * FROM (
+               SELECT d.*, ts_rank(french_decision_tsv(d.titrage, d.sommaire), q) AS rank
+               FROM legal_fr_decisions d, plainto_tsquery('french', $1) AS q
+               WHERE french_decision_tsv(d.titrage, d.sommaire) @@ q AND d.jurisdiction = $2
+                 AND (cardinality($3::text[]) = 0 OR d.chamber = ANY($3::text[]))
+           ) found
+           -- à pertinence voisine, la jurisprudence récente d'abord (+5 % par année après 1990)
+           ORDER BY found.rank * (1 + GREATEST(0, EXTRACT(YEAR FROM found.decision_date) - 1990) / 20.0) DESC,
+                    found.decision_date DESC
+           LIMIT $4""",
         keywords[:300], jurisdiction, chambers, limit)
 
 
