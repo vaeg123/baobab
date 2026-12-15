@@ -316,22 +316,39 @@ Question : {question}"""
 _CODES_FOR_PROMPT = ", ".join(f"{key} ({code['titre']})" for key, code in FRENCH_CODES.items())
 
 
+# Choix des textes par un modèle rapide (lot C, 2026-12-15) ; Haiku n'a pas de repli côté serveur :
+# en cas de refus, d'erreur ou de réponse vide, le modèle de l'analyse reprend la demande.
+SUGGEST_MODEL = "claude-haiku-5-5"
+
+
 async def _suggest_french_refs(question: str, api_key: str, model: str) -> dict:
     """Articles et mots-clés proposés par le modèle ; chaque article est ensuite
     vérifié sur Légifrance, aucun n'est transmis à l'analyse sans son texte officiel."""
     import anthropic
 
     client = anthropic.AsyncAnthropic(api_key=api_key)
+    content = _SUGGEST_PROMPT.format(codes=_CODES_FOR_PROMPT, question=question)
+    try:
+        message = await client.beta.messages.create(
+            model=SUGGEST_MODEL,
+            max_tokens=2000,
+            output_config={"effort": "low"},
+            messages=[{"role": "user", "content": content}],
+        )
+        if message.stop_reason != "refusal":
+            text = "".join(block.text for block in message.content if block.type == "text")
+            suggested = parse_analysis_json(text) or {}
+            if suggested.get("articles") or suggested.get("jurisprudence"):
+                return suggested
+    except Exception as exc:
+        _LOG.warning("Choix des textes par %s indisponible : %s", SUGGEST_MODEL, exc.__class__.__name__)
     message = await client.beta.messages.create(
         model=model,
         max_tokens=2000,
         output_config={"effort": "low"},
         betas=["server-side-fallback-2026-07-01"],
         fallbacks="default",
-        messages=[{
-            "role": "user",
-            "content": _SUGGEST_PROMPT.format(codes=_CODES_FOR_PROMPT, question=question),
-        }],
+        messages=[{"role": "user", "content": content}],
     )
     text = "".join(block.text for block in message.content if block.type == "text")
     return parse_analysis_json(text) or {}

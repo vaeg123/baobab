@@ -8,6 +8,8 @@ import pytest
 from fastapi.testclient import TestClient
 
 from baobab.api.main import app
+import asyncio
+
 from baobab.api.routes import accounts, legal_fr
 from baobab.core.french_law import add_duration, compute_deadline, normalize_qualification, normalize_vigilance
 
@@ -219,3 +221,45 @@ def test_piste_retries_after_rate_limit(monkeypatch):
     monkeypatch.setattr(legal_fr.asyncio, "sleep", fake_sleep)
     assert asyncio.run(legal_fr._piste_post("https://x", "/consult/getArticle", {"id": "a"})) == {"ok": True}
     assert sleeps == [1.0, 1.5] and answers == []
+
+
+def _fake_suggest_client(monkeypatch, behaviours, calls):
+    """Faux client : chaque appel consomme le comportement suivant (texte, "refusal" ou exception)."""
+    import sys
+    import types
+
+    class _Messages:
+        async def create(self, **kwargs):
+            calls.append(kwargs)
+            behaviour = behaviours.pop(0)
+            if isinstance(behaviour, Exception):
+                raise behaviour
+            stop = "refusal" if behaviour == "refusal" else "end_turn"
+            text = "" if behaviour == "refusal" else behaviour
+            return types.SimpleNamespace(stop_reason=stop, content=[types.SimpleNamespace(type="text", text=text)])
+
+    class _Client:
+        def __init__(self, api_key=None):
+            self.beta = types.SimpleNamespace(messages=_Messages())
+
+    monkeypatch.setitem(sys.modules, "anthropic", types.SimpleNamespace(AsyncAnthropic=_Client))
+
+
+def test_reference_choice_uses_the_fast_model_first(monkeypatch):
+    calls = []
+    _fake_suggest_client(monkeypatch, ['{"articles": [{"code": "civil", "num": "1641"}], "jurisprudence": "vices cachés"}'], calls)
+    result = asyncio.run(legal_fr._suggest_french_refs("Vices cachés ?", "k", "claude-sonnet-5-5"))
+    assert result["articles"][0]["num"] == "1641"
+    assert [c["model"] for c in calls] == [legal_fr.SUGGEST_MODEL]
+    assert "fallbacks" not in calls[0]  # Haiku n'a pas de repli côté serveur
+
+
+def test_reference_choice_falls_back_to_the_analysis_model(monkeypatch):
+    good = '{"articles": [{"code": "civil", "num": "1641"}], "jurisprudence": "vices cachés"}'
+    for first in ("refusal", RuntimeError("panne"), "réponse sans JSON"):
+        calls = []
+        _fake_suggest_client(monkeypatch, [first, good], calls)
+        result = asyncio.run(legal_fr._suggest_french_refs("Vices cachés ?", "k", "claude-sonnet-5-5"))
+        assert result["jurisprudence"] == "vices cachés"
+        assert [c["model"] for c in calls] == [legal_fr.SUGGEST_MODEL, "claude-sonnet-5-5"]
+        assert calls[1]["fallbacks"] == "default"

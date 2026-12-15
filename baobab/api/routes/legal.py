@@ -85,6 +85,15 @@ VIGILANCE_REMINDER = (
     "(délais avec durée en nombres et point de départ, préalables, compétence, preuve).\n\n"
 )
 
+# Fiche resserrée (lot C, 2026-12-15) : la rédaction prenait 30 à 60 s pour 12 000 à 22 000 caractères,
+# en répétant les mêmes points d'une rubrique à l'autre.
+CONCISION_RULES = (
+    "LONGUEUR : fiche de 6 000 à 9 000 caractères au total, chaque idée exprimée une seule fois. "
+    "Principe : 2 phrases au plus. Développement : l'essentiel, dans l'ordre conditions, délais, "
+    "stratégie, sans recopier les textes. Positions : 2 au plus, 4 phrases chacune. Jurisprudence : "
+    "une phrase d'apport par décision. Conclusion : 3 phrases au plus, sans redire le principe.\n\n"
+)
+
 
 def _build_prompt(question: str, query_type: str, context: str, n_docs: int,
                   extra_rules: str = "") -> str:
@@ -943,7 +952,9 @@ async def _analysis_events(req: AnalyzeRequest, quota_info: dict, stream: bool):
             )
             if official_sources:
                 # rappelée au plus près du format : sans cela le modèle omet souvent ce champ
-                prompt = prompt.replace("Retourne le JSON complété :", VIGILANCE_REMINDER + "Retourne le JSON complété :")
+                prompt = prompt.replace(
+                    "Retourne le JSON complété :", CONCISION_RULES + VIGILANCE_REMINDER + "Retourne le JSON complété :"
+                )
             # Appel asynchrone : ne bloque plus le serveur pendant la génération.
             # Repli automatique côté API si le modèle décline la demande.
             params = dict(

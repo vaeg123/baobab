@@ -188,6 +188,7 @@ def test_french_analysis_flags_citations_missing_from_sources(monkeypatch):
     assert "revirement" in prompt
     # champ « vigilance » rappelé juste avant le format attendu (2026-12-15)
     assert prompt.index("OBLIGATOIRE : le JSON comporte en plus le champ « vigilance »") < prompt.index("Retourne le JSON complété :")
+    assert "LONGUEUR : fiche de 6 000 à 9 000 caractères" in prompt  # fiche resserrée (lot C)
 
 
 def _install_fake_streaming_anthropic(monkeypatch, captured, chunks, fallback_after=None):
