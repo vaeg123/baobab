@@ -184,4 +184,7 @@ def test_french_analysis_flags_citations_missing_from_sources(monkeypatch):
     )
     assert response.status_code == 200
     assert response.json()["unverified_citations"] == ["art. 910-3"]
-    assert "revirement" in captured["messages"][0]["content"]
+    prompt = captured["messages"][0]["content"]
+    assert "revirement" in prompt
+    # champ « vigilance » rappelé juste avant le format attendu (2026-12-15)
+    assert prompt.index("OBLIGATOIRE : le JSON comporte en plus le champ « vigilance »") < prompt.index("Retourne le JSON complété :")

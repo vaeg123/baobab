@@ -239,6 +239,8 @@ async def test_index() -> None:
         ("pourvoi 99-43.334", legal_fr._local_decision_by_number("99-43.334")),
         ("mots « vices cachés délai » (civ1)", legal_fr._local_decision_search("vices cachés délai", "civ1", 3)),
         ("mots « clause non-concurrence contrepartie financière »", legal_fr._local_decision_search("clause non-concurrence contrepartie financière", None, 3)),
+        ("mots « vices cachés véhicule occasion garage compteur kilométrique »",
+         legal_fr._local_decision_search("vices cachés véhicule occasion garage compteur kilométrique", None, 4)),
         ("Conseil constitutionnel « garde à vue »", legal_fr._local_decision_search("garde à vue", None, 2, jurisdiction="constit")),
     ]
     for label, call in checks:

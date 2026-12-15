@@ -76,6 +76,12 @@ def _json_field(value, fallback):
 ANALYSIS_MODEL = "claude-sonnet-5-5"
 
 
+VIGILANCE_REMINDER = (
+    "OBLIGATOIRE : le JSON comporte en plus le champ « vigilance » décrit dans les règles "
+    "(délais avec durée en nombres et point de départ, préalables, compétence, preuve).\n\n"
+)
+
+
 def _build_prompt(question: str, query_type: str, context: str, n_docs: int,
                   extra_rules: str = "") -> str:
     base = (
@@ -883,6 +889,9 @@ async def analyze_question(
                 req.question, query_type, context, len(docs) + len(articles) + len(official_sources),
                 extra_rules=french_prompt_rules(facts) if official_sources else "",
             )
+            if official_sources:
+                # rappelée au plus près du format : sans cela le modèle omet souvent ce champ
+                prompt = prompt.replace("Retourne le JSON complété :", VIGILANCE_REMINDER + "Retourne le JSON complété :")
             # Appel asynchrone : ne bloque plus le serveur pendant la génération.
             # Repli automatique côté API si le modèle décline la demande.
             message = await client.beta.messages.create(

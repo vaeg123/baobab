@@ -565,12 +565,15 @@ async def _local_decision_by_number(number: str, jurisdiction: str = "cc") -> li
 async def _local_decision_search(keywords: str, chamber: str | list | None = None, limit: int = 4,
                                  jurisdiction: str = "cc") -> list[dict] | None:
     """Arrêts publiés au Bulletin (ou décisions du Conseil constitutionnel) dont le titrage et le
-    sommaire contiennent tous les mots-clés ; les plus pertinents, puis les plus récents."""
+    sommaire contiennent les mots-clés (les plus nombreux d'abord), puis les plus récents.
+    Les résultats hors sujet sont écartés ensuite par le filtre de pertinence de l'analyse."""
     chambers = [chamber] if isinstance(chamber, str) else list(chamber or [])
     return await _local_decisions(
         """SELECT * FROM (
                SELECT d.*, ts_rank(french_decision_tsv(d.titrage, d.sommaire), q) AS rank
-               FROM legal_fr_decisions d, plainto_tsquery('french', $1) AS q
+               -- l'un des mots-clés suffit ; le classement favorise les sommaires qui en contiennent le plus
+               FROM legal_fr_decisions d,
+                    to_tsquery('simple', replace(plainto_tsquery('french', $1)::text, ' & ', ' | ')) AS q
                WHERE french_decision_tsv(d.titrage, d.sommaire) @@ q AND d.jurisdiction = $2
                  AND (cardinality($3::text[]) = 0 OR d.chamber = ANY($3::text[]))
            ) found
