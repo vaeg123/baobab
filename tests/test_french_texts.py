@@ -91,7 +91,7 @@ def test_text_effects_grouped_by_code_without_duplicates():
     assert groups[0]["code"] == "Code du travail" and groups[0]["code_key"] == "travail"
     assert [(i["action"], i["num"], i["effective"]) for i in groups[0]["items"]] == [
         ("Modifié", "L5411-1", "2025-01-01"), ("Créé", "L5411-5-1", "2025-01-01")]
-    assert groups[1]["code_key"] is None and groups[1]["items"][0]["action"] == "Abrogé"
+    assert groups[1]["code_key"] == "action_sociale" and groups[1]["items"][0]["action"] == "Abrogé"
 
 
 def test_text_sheet_chronology_and_reading():

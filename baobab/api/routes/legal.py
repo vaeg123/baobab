@@ -820,7 +820,7 @@ async def analyze_question(
             pass  # on continue sans les textes intégraux si erreur
 
     # Droit français : textes officiels Légifrance et décisions Judilibre
-    from baobab.core.french_law import context_block, french_prompt_rules, is_french_question
+    from baobab.core.french_law import context_block, french_prompt_rules, is_french_question, unverified_citations
 
     api_key = os.environ.get("ANTHROPIC_API_KEY", "")
     french = req.corpus in ("all", "fr") and is_french_question(
@@ -923,6 +923,8 @@ async def analyze_question(
         "official_sources": official_sources,
         "french_law": french,
         "facts_date": facts,
+        # Droit français : citations de la réponse absentes des sources officielles transmises.
+        "unverified_citations": unverified_citations(fiche or analysis, official_sources) if official_sources and (fiche or analysis) else [],
         "analysis": analysis,
         "fiche": fiche,
         "ai_available": ai_available,

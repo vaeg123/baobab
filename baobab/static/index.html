@@ -7986,6 +7986,22 @@ function renderProfessionalTrajectory(fiche) {
   </section>`;
 }
 
+function frSourceOrigin(s) {
+  if (s.source === 'legifrance') return 'Légifrance · texte officiel';
+  if (s.source === 'legifrance_juri') return s.jurisdiction === 'constit' ? 'Légifrance · Conseil constitutionnel' : 'Légifrance · juridiction administrative';
+  if (s.jurisdiction === 'ca') return 'Judilibre · cour d’appel';
+  return /ch\. mixte|ass\. plén\./.test(s.ref || '') ? 'Judilibre · <strong>formation solennelle</strong>' : 'Judilibre · Cour de cassation';
+}
+
+const FR_SOLUTIONS = { rejet: 'rejet', cassation: 'cassation', annulation: 'annulation', irrecevabilite: 'irrecevabilité',
+  cassation_partielle: 'cassation partielle', nonlieu: 'non-lieu à statuer', desistement: 'désistement', qpc: 'QPC',
+  renvoi: 'renvoi', avis: 'avis', qpcother: 'QPC', qpc_renvoi: 'QPC (renvoi)', qpc_nonlieu: 'QPC (non-lieu)', other: '', autre: '' };
+function frSolutionLabel(value) {
+  if (!value) return '';
+  const key = String(value).toLowerCase();
+  return key in FR_SOLUTIONS ? FR_SOLUTIONS[key] : value;
+}
+
 function frSourceVersionLabel(s) {
   const period = s.valid_from ? (s.valid_until && s.valid_until < '2999' ? ` du ${frDate(s.valid_from)} au ${frDate(s.valid_until)}` : ` depuis le ${frDate(s.valid_from)}`) : '';
   if (s.role === 'applicable') return `<strong>version applicable aux faits</strong>${escHtml(period)}${s.unchanged_since_facts ? ' · inchangée depuis' : ''}`;
@@ -8072,15 +8088,22 @@ function analyserQuestion() {
     // Sources officielles françaises (Légifrance, Judilibre) placées en tête
     const official = (data.official_sources || []).map(s => `
       <div class="baobab-source-card">
-        <div class="bsc-meta">${s.source === 'legifrance' ? 'Légifrance · texte officiel' : 'Judilibre · Cour de cassation'}${s.source === 'legifrance' ? ' · ' + frSourceVersionLabel(s) : (s.solution ? ' · ' + escHtml(s.solution) : '')}${s.published ? ' · publiée' : ''}</div>
+        <div class="bsc-meta">${frSourceOrigin(s)}${s.source === 'legifrance' ? ' · ' + frSourceVersionLabel(s) : (frSolutionLabel(s.solution) ? ' · ' + escHtml(frSolutionLabel(s.solution)) : '')}${s.published ? (s.source === 'judilibre' ? ' · <strong>publiée au Bulletin</strong>' : ' · publiée') : ''}</div>
         <div class="bsc-titre">${escHtml(s.ref)}</div>
         <div class="bsc-resume">${escHtml((s.text || '').slice(0, 420))}${(s.text || '').length > 420 ? '…' : ''}</div>
         <div style="display:flex;align-items:center;gap:8px;margin-top:6px">
-          <a href="${escHtml(s.url)}" target="_blank" rel="noopener" class="bsc-link">↗ ${s.source === 'legifrance' ? 'Lire sur Légifrance' : 'Lire la décision'}</a>
+          <a href="${escHtml(s.url)}" target="_blank" rel="noopener" class="bsc-link">↗ ${s.source === 'judilibre' ? 'Lire la décision' : 'Lire sur Légifrance'}</a>
         </div>
       </div>`).join('');
     const sourceCount = (data.official_sources || []).length + (data.context_docs || []).length;
     const allSources = official + docs;
+    // Droit français : citations de la réponse absentes des sources officielles récupérées
+    const unverified = data.unverified_citations || [];
+    const unverifiedBox = unverified.length ? `
+      <div style="margin:0 1rem 1rem;padding:10px 14px;border-left:3px solid var(--clay);background:rgba(191,78,30,0.07);border-radius:6px;font-size:12.5px;line-height:1.6">
+        <strong>À vérifier :</strong> ${unverified.map(escHtml).join(' · ')}<br>
+        <span style="color:var(--sub)">Ces références sont citées dans la réponse sans figurer dans les sources officielles récupérées par Baobab. Contrôlez-les avant de les reprendre.</span>
+      </div>` : '';
     // Droit français : date des faits retenue pour choisir les versions des articles
     const fd = data.facts_date;
     const factsBanner = fd && fd.date ? `
@@ -8134,6 +8157,7 @@ function analyserQuestion() {
           </div>
           ${factsBanner}
           ${ficheHtml}
+          ${unverifiedBox}
           ${sourcesSection}
           ${quotaBadge}
         </div>`;
@@ -8149,6 +8173,7 @@ function analyserQuestion() {
           <div class="card-block" style="margin:1rem">
             <div style="white-space:pre-wrap;font-size:13px;line-height:1.8;color:var(--fg)">${escHtml(data.analysis)}</div>
           </div>
+          ${unverifiedBox}
           ${allSources ? `<div class="baobab-sources-block"><div class="baobab-sources-title"><span class="baobab-sources-icon">📚</span>Sources (${sourceCount})</div><div class="baobab-sources-grid">${allSources}</div></div>` : ''}
           ${quotaBadge}
         </div>`;

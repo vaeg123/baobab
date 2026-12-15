@@ -13,7 +13,9 @@ import re
 import json
 from datetime import UTC, date, datetime
 
-# Identifiants Légifrance (LEGITEXT) des codes, vérifiés sur l'API le 2026-12-09.
+# Identifiants Légifrance (LEGITEXT) des codes en vigueur : les 8 premiers vérifiés sur
+# l'API le 2026-12-09, les autres relevés dans les résultats de recherche Légifrance le
+# 2026-12-15 (titre officiel et identifiant du texte).
 FRENCH_CODES: dict[str, dict[str, str]] = {
     "travail": {"id": "LEGITEXT000006072050", "titre": "Code du travail"},
     "commerce": {"id": "LEGITEXT000005634379", "titre": "Code de commerce"},
@@ -23,18 +25,80 @@ FRENCH_CODES: dict[str, dict[str, str]] = {
     "consommation": {"id": "LEGITEXT000006069565", "titre": "Code de la consommation"},
     "monetaire_financier": {"id": "LEGITEXT000006072026", "titre": "Code monétaire et financier"},
     "securite_sociale": {"id": "LEGITEXT000006073189", "titre": "Code de la sécurité sociale"},
+    "procedure_penale": {"id": "LEGITEXT000006071154", "titre": "Code de procédure pénale"},
+    "impots": {"id": "LEGITEXT000006069577", "titre": "Code général des impôts"},
+    "procedures_fiscales": {"id": "LEGITEXT000006069583", "titre": "Livre des procédures fiscales"},
+    "impositions_biens_services": {"id": "LEGITEXT000044595989", "titre": "Code des impositions sur les biens et services"},
+    "assurances": {"id": "LEGITEXT000006073984", "titre": "Code des assurances"},
+    "mutualite": {"id": "LEGITEXT000006074067", "titre": "Code de la mutualité"},
+    "urbanisme": {"id": "LEGITEXT000006074075", "titre": "Code de l'urbanisme"},
+    "construction": {"id": "LEGITEXT000006074096", "titre": "Code de la construction et de l'habitation"},
+    "sante_publique": {"id": "LEGITEXT000006072665", "titre": "Code de la santé publique"},
+    "action_sociale": {"id": "LEGITEXT000006074069", "titre": "Code de l'action sociale et des familles"},
+    "environnement": {"id": "LEGITEXT000006074220", "titre": "Code de l'environnement"},
+    "rural": {"id": "LEGITEXT000022197698", "titre": "Code rural et de la pêche maritime"},
+    "forestier": {"id": "LEGITEXT000025244092", "titre": "Code forestier (nouveau)"},
+    "energie": {"id": "LEGITEXT000023983208", "titre": "Code de l'énergie"},
+    "minier": {"id": "LEGITEXT000023501962", "titre": "Code minier (nouveau)"},
+    "propriete_intellectuelle": {"id": "LEGITEXT000006069414", "titre": "Code de la propriété intellectuelle"},
+    "justice_administrative": {"id": "LEGITEXT000006070933", "titre": "Code de justice administrative"},
+    "relations_public_administration": {"id": "LEGITEXT000031366350", "titre": "Code des relations entre le public et l'administration"},
+    "collectivites": {"id": "LEGITEXT000006070633", "titre": "Code général des collectivités territoriales"},
+    "commande_publique": {"id": "LEGITEXT000037701019", "titre": "Code de la commande publique"},
+    "propriete_personnes_publiques": {"id": "LEGITEXT000006070299", "titre": "Code général de la propriété des personnes publiques"},
+    "fonction_publique": {"id": "LEGITEXT000044416551", "titre": "Code général de la fonction publique"},
+    "expropriation": {"id": "LEGITEXT000006074224", "titre": "Code de l'expropriation pour cause d'utilité publique"},
+    "organisation_judiciaire": {"id": "LEGITEXT000006071164", "titre": "Code de l'organisation judiciaire"},
+    "procedures_civiles_execution": {"id": "LEGITEXT000025024948", "titre": "Code des procédures civiles d'exécution"},
+    "juridictions_financieres": {"id": "LEGITEXT000006070249", "titre": "Code des juridictions financières"},
+    "penitentiaire": {"id": "LEGITEXT000045476241", "titre": "Code pénitentiaire"},
+    "justice_militaire": {"id": "LEGITEXT000006071360", "titre": "Code de justice militaire (nouveau)"},
+    "etrangers": {"id": "LEGITEXT000006070158", "titre": "Code de l'entrée et du séjour des étrangers et du droit d'asile"},
+    "securite_interieure": {"id": "LEGITEXT000025503132", "titre": "Code de la sécurité intérieure"},
+    "defense": {"id": "LEGITEXT000006071307", "titre": "Code de la défense"},
+    "douanes": {"id": "LEGITEXT000006071570", "titre": "Code des douanes"},
+    "route": {"id": "LEGITEXT000006074228", "titre": "Code de la route"},
+    "voirie_routiere": {"id": "LEGITEXT000006070667", "titre": "Code de la voirie routière"},
+    "transports": {"id": "LEGITEXT000023086525", "titre": "Code des transports"},
+    "education": {"id": "LEGITEXT000006071191", "titre": "Code de l'éducation"},
+    "recherche": {"id": "LEGITEXT000006071190", "titre": "Code de la recherche"},
+    "patrimoine": {"id": "LEGITEXT000006074236", "titre": "Code du patrimoine"},
+    "sport": {"id": "LEGITEXT000006071318", "titre": "Code du sport"},
+    "tourisme": {"id": "LEGITEXT000006074073", "titre": "Code du tourisme"},
+    "postes_communications": {"id": "LEGITEXT000006070987", "titre": "Code des postes et des communications électroniques"},
+    "cinema": {"id": "LEGITEXT000020908868", "titre": "Code du cinéma et de l'image animée"},
+    "electoral": {"id": "LEGITEXT000006070239", "titre": "Code électoral"},
+    "pensions_retraite": {"id": "LEGITEXT000006070302", "titre": "Code des pensions civiles et militaires de retraite"},
+    "pensions_invalidite": {"id": "LEGITEXT000031712069", "titre": "Code des pensions militaires d'invalidité et des victimes de guerre"},
+    "ports_maritimes": {"id": "LEGITEXT000006074233", "titre": "Code des ports maritimes"},
+    "service_national": {"id": "LEGITEXT000006071335", "titre": "Code du service national"},
+    "domaine_etat": {"id": "LEGITEXT000006070208", "titre": "Code du domaine de l'Etat"},
+    "domaine_fluvial": {"id": "LEGITEXT000006074237", "titre": "Code du domaine public fluvial et de la navigation intérieure"},
 }
 
-_CODE_NAMES = [
-    (r"code\s+du\s+travail", "travail"),
-    (r"code\s+de\s+commerce", "commerce"),
-    (r"code\s+de\s+proc[ée]dure\s+civile", "procedure_civile"),
-    (r"code\s+civil", "civil"),
-    (r"code\s+p[ée]nal", "penal"),
-    (r"code\s+de\s+la\s+consommation", "consommation"),
-    (r"code\s+mon[ée]taire\s+et\s+financier", "monetaire_financier"),
-    (r"code\s+de\s+la\s+s[ée]curit[ée]\s+sociale", "securite_sociale"),
-]
+# Abréviations usuelles des praticiens.
+_CODE_ABBREVIATIONS = {
+    "cgi": "impots", "lpf": "procedures_fiscales", "cpp": "procedure_penale", "cpc": "procedure_civile",
+    "csp": "sante_publique", "css": "securite_sociale", "cja": "justice_administrative",
+    "cgct": "collectivites", "cpi": "propriete_intellectuelle", "cch": "construction",
+    "cmf": "monetaire_financier", "crpa": "relations_public_administration", "ceseda": "etrangers",
+    "cpce": "procedures_civiles_execution", "cgppp": "propriete_personnes_publiques",
+    "cgfp": "fonction_publique", "casf": "action_sociale", "cojud": "organisation_judiciaire",
+}
+
+
+def _fold(text: str) -> str:
+    """Minuscules sans accents ni ponctuation superflue, pour comparer des intitulés."""
+    import unicodedata
+    text = (text or "").replace("’", "'").replace("°", "o")
+    text = unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode().lower()
+    text = re.sub(r"\((?:nouveau|ancien)\)", " ", text)
+    return re.sub(r"\s+", " ", text).strip()
+
+
+# Intitulés repliés, du plus long au plus court (« code de procédure pénale » avant « code pénal »).
+_CODE_TITLES = sorted(((_fold(c["titre"]), key) for key, c in FRENCH_CODES.items()),
+                      key=lambda item: -len(item[0]))
 
 _FRENCH_HINTS = re.compile(
     r"\b(droit\s+fran[çc]ais|france|code\s+du\s+travail|code\s+de\s+commerce|"
@@ -46,8 +110,31 @@ _FRENCH_HINTS = re.compile(
 
 # « L. 1232-1 », « L1232-1 », « R. 1234-9 », « D. 1234-7 », « article L225-38 »
 _PREFIXED_ARTICLE = re.compile(r"\b([LRD])\s?\.?\s?(\d{3,4}(?:-\d+){1,3})\b")
-# « article 1240 du code civil », « art. 9 du code de procédure civile »
-_NUMERIC_ARTICLE = re.compile(r"\bart(?:icle|\.)?\s+(\d{1,4}(?:-\d+)*)\s+(?:du\s+)?(code\s+[^,.;:?!]+)", re.I)
+# « article 1240 du code civil », « art. 9 du code de procédure civile », « article 8 du CPP »
+_NUMERIC_ARTICLE = re.compile(
+    r"\bart(?:icle|\.)?\s+(\d{1,4}(?:-\d+)*(?-i:\s[A-Z]{1,2}\b)?)\s+(?:du\s+|de\s+la\s+|de\s+l['’]\s*)?"
+    r"((?:code|livre)\s+[^,.;:?!]+|[A-Z]{3,6}\b)", re.I)
+# « article 3 de la loi n° 85-677 », « art. 9 de l'ordonnance n° 2016-131 », « article 2 du décret n° 2023-1391 »
+_TEXT_ARTICLE = re.compile(
+    r"\bart(?:icle|\.)?\s+(\d{1,4}(?:-\d+)*(?:\s?(?:bis|ter|quater))?)\s+(?:de\s+la\s+|de\s+l['’]\s*|du\s+)"
+    r"(loi|ordonnance|d[ée]cret)(?:\s+organique)?\s+(?:n[°o]\s*)?(\d{2,4}-\d{1,5})", re.I)
+_TEXT_NATURES = {"loi": "loi", "ordonnance": "ordonnance", "decret": "decret", "décret": "decret"}
+_NATURE_TITLES = {"loi": "Loi", "ordonnance": "Ordonnance", "decret": "Décret"}
+
+
+def normalize_article_num(value) -> str:
+    """« L. 1234-9 » → « L1234-9 » ; « 150-0 a » → « 150-0 A » ; « 9-1 » inchangé."""
+    num = re.sub(r"\.", "", str(value or "")).strip()
+    num = re.sub(r"^(?:art(?:icle)?\s+)", "", num, flags=re.I)
+    num = re.sub(r"^([LRDA])\s+(?=\d)", r"\1", num, flags=re.I)
+    num = re.sub(r"\s+", " ", num)
+    match = re.fullmatch(r"([LRDA]?)(\d{1,4}(?:-\d+){0,4})(?:\s?(bis|ter|quater|[A-Z]{1,2}))?", num, re.I)
+    if not match:
+        return ""
+    prefix, digits, suffix = match.groups()
+    suffix = (suffix or "")
+    suffix = suffix.lower() if suffix.lower() in {"bis", "ter", "quater"} else suffix.upper()
+    return f"{prefix.upper()}{digits}" + (f" {suffix}" if suffix else "")
 
 _JURISDICTIONS = {"cc": "Cass.", "ca": "CA", "tj": "TJ", "tcom": "T. com.", "cph": "CPH"}
 
@@ -77,10 +164,19 @@ def is_french_question(question: str, country_code: str | None = None,
 
 
 def _code_from_text(text: str) -> str | None:
-    for pattern, key in _CODE_NAMES:
-        if re.search(pattern, text, re.I):
-            return key
-    return None
+    """Code nommé dans un texte : le premier cité, intitulé complet ou abréviation (CGI, CPP…)."""
+    folded = _fold(text)
+    best: tuple[int, int, str] | None = None
+    for title, key in _CODE_TITLES:
+        position = folded.find(title)
+        if position >= 0 and (best is None or (position, -len(title)) < best[:2]):
+            best = (position, -len(title), key)
+    for match in re.finditer(r"\b([a-z]{3,6})\b", folded):
+        key = _CODE_ABBREVIATIONS.get(match.group(1))
+        if key and (best is None or match.start() < best[0]):
+            best = (match.start(), 0, key)
+            break
+    return best[2] if best else None
 
 
 def extract_article_refs(question: str) -> list[dict[str, str]]:
@@ -101,8 +197,13 @@ def extract_article_refs(question: str) -> list[dict[str, str]]:
 
     for number, code_text in _NUMERIC_ARTICLE.findall(text):
         code = _code_from_text(code_text)
-        if code:
-            refs.append({"code": code, "num": number})
+        if code and normalize_article_num(number):
+            refs.append({"code": code, "num": normalize_article_num(number)})
+
+    for number, nature, text_number in _TEXT_ARTICLE.findall(text):
+        num = normalize_article_num(number)
+        if num:
+            refs.append({"nature": _TEXT_NATURES[_fold(nature)], "numero": text_number, "num": num})
 
     unique: list[dict[str, str]] = []
     for ref in refs:
@@ -111,19 +212,47 @@ def extract_article_refs(question: str) -> list[dict[str, str]]:
     return unique[:8]
 
 
-def normalize_suggested_refs(items) -> list[dict[str, str]]:
-    """Valide les articles proposés par le modèle (codes connus, numéros plausibles)."""
+def normalize_suggested_refs(items, limit: int = 10) -> list[dict[str, str]]:
+    """Valide les articles proposés par le modèle : articles de codes connus
+    ({"code", "num"}) ou de lois, ordonnances et décrets non codifiés ({"nature", "numero", "num"})."""
     refs: list[dict[str, str]] = []
     for item in items if isinstance(items, list) else []:
         if not isinstance(item, dict):
             continue
+        num = normalize_article_num(item.get("num"))
+        if not num:
+            continue
         code = str(item.get("code") or "").strip().lower()
-        num = re.sub(r"[\s.]", "", str(item.get("num") or "")).upper()
-        if code in FRENCH_CODES and re.fullmatch(r"[LRD]?\d{1,4}(?:-\d+){0,3}", num):
+        nature = _TEXT_NATURES.get(_fold(str(item.get("nature") or "")))
+        numero = str(item.get("numero") or "").strip()
+        if code in FRENCH_CODES:
             ref = {"code": code, "num": num}
-            if ref not in refs:
-                refs.append(ref)
-    return refs[:8]
+        elif nature and re.fullmatch(r"\d{2,4}-\d{1,5}", numero):
+            ref = {"nature": nature, "numero": numero, "num": num}
+        else:
+            continue
+        if ref not in refs:
+            refs.append(ref)
+    return refs[:limit]
+
+
+def text_short_title(title: str | None) -> str:
+    """« LOI n° 85-677 du 5 juillet 1985 tendant à… » → « Loi n° 85-677 du 5 juillet 1985 »."""
+    title = _clean(title)
+    match = re.match(r"((?:loi|ordonnance|d[ée]cret)(?:\s+organique)?\s+n[°o]\s*\d{2,4}-\d{1,5}\s+du\s+\d{1,2}(?:er)?\s+\S+\s+\d{4})",
+                     title, re.I)
+    short = match.group(1) if match else title
+    return re.sub(r"^(LOI|ORDONNANCE|D[ÉE]CRET)\b", lambda m: m.group(1).capitalize(), short)
+
+
+def pick_text_result(results: list[dict], nature: str, numero: str) -> dict | None:
+    """Parmi des résultats de recherche Légifrance (fonds LODA), le texte portant ce numéro."""
+    pattern = re.compile(rf"^{nature[:3]}\w*(?:\s+organique)?\s+no?\s*{re.escape(numero)}\b")
+    for result in results:
+        title = _fold(result.get("title") or "")
+        if pattern.match(title) and str(result.get("id") or "").startswith("LEGITEXT"):
+            return result
+    return None
 
 
 def _iso_from_ms(value) -> str | None:
@@ -141,12 +270,28 @@ def _clean(text: str | None) -> str:
     return re.sub(r"\s+", " ", text).strip()
 
 
-def article_source(code_key: str, payload: dict) -> dict | None:
-    """Met en forme la réponse « getArticleWithIdAndNum » de Légifrance."""
+def article_source(code_key: str | None, payload: dict, text_title: str | None = None) -> dict | None:
+    """Met en forme la réponse « getArticleWithIdAndNum » ou « getArticle » de Légifrance :
+    article d'un code (code_key) ou d'un texte non codifié (text_title)."""
     article = (payload or {}).get("article") or {}
     text = _clean(article.get("texte") or article.get("texteHtml"))
     if not article.get("id") or not text:
         return None
+    if not code_key:
+        title = text_short_title(text_title or ((article.get("textTitles") or [{}])[0] or {}).get("titre"))
+        status = _STATUS_LABELS.get(article.get("etat") or "", (article.get("etat") or "").lower() or "état inconnu")
+        return {
+            "source": "legifrance",
+            "ref": f"{title}, art. {article.get('num')}",
+            "code": title,
+            "num": article.get("num"),
+            "status": status,
+            "valid_from": _iso_from_ms(article.get("dateDebut")),
+            "valid_until": _iso_from_ms(article.get("dateFin")),
+            "text": text,
+            "url": f"https://www.legifrance.gouv.fr/loda/article_lc/{article['id']}",
+            "legifrance_id": article["id"],
+        }
     code = FRENCH_CODES[code_key]
     status = {"VIGUEUR": "en vigueur", "ABROGE": "abrogé", "MODIFIE": "modifié"}.get(
         article.get("etat") or "", (article.get("etat") or "").lower() or "état inconnu"
@@ -238,6 +383,8 @@ def context_block(source: dict) -> str:
         limit = 1200 if role == "current" else 2500
         return f"--- [{header}] ---\n{source['text'][:limit]}"
     header = f"{source['ref']} — {source.get('solution') or 'solution non précisée'}"
+    if source.get("published"):
+        header += " — publiée" if source["source"] == "legifrance_juri" else " — publiée au Bulletin"
     if source.get("ecli"):
         header += f" — {source['ecli']}"
     return f"--- [{header}] ---\n{source['text'][:1500]}"
@@ -263,11 +410,19 @@ def french_prompt_rules(facts: dict | None = None) -> str:
 
 
 FRENCH_PROMPT_RULES = (
-    "DROIT FRANÇAIS : les blocs « Code … art. … — Légifrance » sont le texte officiel "
-    "et les blocs « Cass. … » des décisions Judilibre. Fonde la réponse sur ces textes, cite "
-    "précisément chaque article (code et numéro) et chaque décision (juridiction, date, numéro). "
+    "DROIT FRANÇAIS : les blocs « … art. … — Légifrance » sont le texte officiel (codes, lois, "
+    "ordonnances, décrets) et les autres blocs des décisions officielles (Cour de cassation, cours "
+    "d'appel, Conseil d'État, Conseil constitutionnel). Fonde la réponse sur ces textes, cite "
+    "précisément chaque article (texte et numéro) et chaque décision (juridiction, date, numéro). "
     "N'invente aucun article ni aucune décision ; si un point n'est couvert par aucune source "
-    "fournie, dis-le explicitement.\n"
+    "fournie, dis-le explicitement. Un article ou une décision que tu cites sans qu'il figure dans "
+    "les sources sera signalé à l'avocat comme « à vérifier » : limite-les à ce qui est indispensable.\n"
+    "Donne plus de poids aux décisions de chambre mixte, d'assemblée plénière et aux arrêts publiés "
+    "au Bulletin, et signale un revirement quand les sources en montrent un. Un revirement de "
+    "jurisprudence s'applique en principe aux situations nées avant lui (la jurisprudence n'est pas "
+    "soumise à la non-rétroactivité des lois), sauf si la décision a expressément différé ses effets.\n"
+    "Quand une réforme a créé des régimes distincts (procédure, date d'entrée en vigueur, type de "
+    "contrat, circuit procédural), présente chaque régime et dis lequel s'applique ou de quoi cela dépend.\n"
 )
 
 
@@ -538,3 +693,50 @@ def local_article_sheet(code_key: str, rows: list[dict], as_of: date | None = No
         } for row in ordered],
         "modifications": modifications,
     }
+
+
+# ─── Contrôle des citations d'une réponse ──────────────────────────────────────
+
+_CITED_ARTICLE = re.compile(
+    r"\bart(?:icles?|\.)\s*((?:[LRDA]\.?\s?)?\d{1,4}(?:-\d{1,3}(?!\d))*(?-i:\s[A-Z]\b)?)", re.I)
+_CITED_POURVOI = re.compile(r"\b\d{2}-\d{2}\.\d{3}\b")
+_CITED_RG = re.compile(r"\b\d{2}/\d{5}\b")
+_CITED_CE = re.compile(r"\b(?:CE|Conseil d['’]État)\b[^;\n]{0,60}?n[°o]\s*(\d{5,6})\b")
+
+
+def _flatten(value) -> str:
+    if isinstance(value, dict):
+        return " ".join(_flatten(v) for v in value.values())
+    if isinstance(value, list):
+        return " ".join(_flatten(v) for v in value)
+    return str(value or "")
+
+
+def _compact(text: str) -> str:
+    return re.sub(r"([LRDA])\.\s?(?=\d)", r"\1", re.sub(r"\s+", " ", text))
+
+
+def unverified_citations(answer, sources: list[dict]) -> list[str]:
+    """Articles et décisions cités dans la réponse qui ne viennent d'aucune source officielle
+    transmise (ni comme source, ni dans le texte d'une source). Ils sont affichés « à vérifier »."""
+    text = _compact(_flatten(answer))
+    known_articles = {normalize_article_num(s.get("num")) for s in sources if s.get("source") == "legifrance"}
+    corpus = _compact(" ".join(f"{s.get('ref', '')} {s.get('text', '')}" for s in sources))
+    corpus_nums = set(re.findall(r"[LRDA]?\d{1,4}(?:-\d{1,3}(?!\d))*", corpus))
+    flagged: list[str] = []
+
+    def flag(label: str):
+        if label not in flagged:
+            flagged.append(label)
+
+    for raw in _CITED_ARTICLE.findall(text):
+        num = normalize_article_num(raw)
+        if num and num not in known_articles and num not in corpus_nums and num.split(" ")[0] not in corpus_nums:
+            flag(f"art. {num}")
+    for number in _CITED_POURVOI.findall(text) + _CITED_RG.findall(text):
+        if number not in corpus:
+            flag(f"n° {number}")
+    for number in _CITED_CE.findall(text):
+        if number not in corpus:
+            flag(f"CE n° {number}")
+    return flagged[:20]

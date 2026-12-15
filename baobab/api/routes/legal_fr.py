@@ -45,6 +45,8 @@ from baobab.core.french_law import (
     legifrance_results,
     legifrance_search_body,
     normalize_suggested_refs,
+    normalize_article_num,
+    pick_text_result,
 )
 from baobab.core.french_decisions import cites, followup_queries, same_case, judilibre_sheet, legifrance_decision_sheet
 from baobab.core.french_texts import text_id as _text_id
@@ -272,19 +274,29 @@ async def legifrance_consult(
 
 # ─── Sources officielles pour l'analyse juridique ─────────────────────────────
 
-_SUGGEST_PROMPT = """Tu aides un avocat français. Pour la question ci-dessous, indique les articles
-de codes français les plus utiles pour y répondre (au plus 8, les plus directement applicables
-d'abord) et des mots-clés pour chercher la jurisprudence de la Cour de cassation.
-Codes possibles : {codes}.
+_SUGGEST_PROMPT = """Tu aides un avocat français. Pour la question ci-dessous, indique les textes
+les plus utiles pour y répondre (au plus 10, les plus directement applicables d'abord), des
+mots-clés pour chercher la jurisprudence et les juridictions utiles.
+Articles de codes : {{"code": "<clé>", "num": "<numéro>"}} ; clés possibles : {codes}.
+Articles de lois, ordonnances ou décrets non codifiés (loi du 5 juillet 1985, loi du 6 juillet 1989,
+dispositions transitoires d'une ordonnance…) : {{"nature": "loi|ordonnance|decret", "numero": "85-677", "num": "3"}}.
+Pense aux textes de procédure (délais, prescription), aux dispositions transitoires et aux réformes
+récentes qui créent des régimes distincts.
 Réponds UNIQUEMENT par un objet JSON, sans texte autour :
-{{"articles": [{{"code": "travail", "num": "L1232-1"}}], "jurisprudence": "mots clés", "chambre": "soc",
+{{"articles": [{{"code": "travail", "num": "L1232-1"}}, {{"nature": "loi", "numero": "85-677", "num": "3"}}],
+  "jurisprudence": "mots clés", "chambre": "soc", "juridictions": ["ce"],
   "date_faits": "2015-03-03", "precision_date": "jour"}}
+« jurisprudence » : 3 à 6 mots-clés précis, sans mots vides (ils doivent tous figurer dans les décisions).
 « chambre » vaut soc, comm, civ1, civ2, civ3, cr ou null.
+« juridictions » : liste parmi "ce" (Conseil d'État, droit public), "constit" (Conseil constitutionnel,
+QPC) et "ca" (cours d'appel, appréciation des faits), seulement si elles sont utiles ; sinon [].
 « date_faits » : date (AAAA-MM-JJ) des faits juridiquement déterminants (licenciement, signature,
 dommage…) seulement si la question la donne ; si seul le mois est connu, prends le 1er du mois
 (« precision_date » : "mois") ; si seule l'année, le 1er janvier ("annee") ; sinon null.
 
 Question : {question}"""
+
+_CODES_FOR_PROMPT = ", ".join(f"{key} ({code['titre']})" for key, code in FRENCH_CODES.items())
 
 
 async def _suggest_french_refs(question: str, api_key: str, model: str) -> dict:
@@ -301,7 +313,7 @@ async def _suggest_french_refs(question: str, api_key: str, model: str) -> dict:
         fallbacks="default",
         messages=[{
             "role": "user",
-            "content": _SUGGEST_PROMPT.format(codes=", ".join(FRENCH_CODES), question=question),
+            "content": _SUGGEST_PROMPT.format(codes=_CODES_FOR_PROMPT, question=question),
         }],
     )
     text = "".join(block.text for block in message.content if block.type == "text")
@@ -329,23 +341,72 @@ async def _local_versions(code: str, num: str) -> list[dict]:
         await conn.close()
 
 
+_TEXT_IDS: dict[tuple[str, str], tuple[str, str] | None] = {}
+
+
+async def _text_identity(nature: str, numero: str) -> tuple[str, str] | None:
+    """Identifiant Légifrance (LEGITEXT) et intitulé d'une loi, ordonnance ou d'un décret
+    non codifié, retrouvés par son numéro (« 85-677 ») ; mémorisés pour l'instance."""
+    key = (nature, numero)
+    if key not in _TEXT_IDS:
+        as_of_ms = int(time.time() // 86400 * 86400 * 1000)
+        payload = await _piste_post(LEGIFRANCE_BASE, "/search",
+                                    legifrance_search_body(numero, "lois", 0, 10, "TOUS_LES_MOTS_DANS_UN_CHAMP", as_of_ms))
+        found = pick_text_result(legifrance_results(payload), nature, numero)
+        _TEXT_IDS[key] = (found["id"], found["title"]) if found else None
+    return _TEXT_IDS[key]
+
+
+async def _code_article_by_search(code_key: str, num: str) -> dict:
+    """Repli quand « getArticleWithIdAndNum » ne trouve pas l'article (articles sans lettre du
+    code de procédure pénale ou du code des douanes) : recherche par numéro d'article dans le code."""
+    as_of_ms = int(time.time() // 86400 * 86400 * 1000)
+    body = {
+        "fond": "CODE_DATE",
+        "recherche": {
+            "champs": [{"typeChamp": "NUM_ARTICLE",
+                        "criteres": [{"typeRecherche": "EXACTE", "valeur": num, "operateur": "ET"}],
+                        "operateur": "ET"}],
+            "filtres": [{"facette": "NOM_CODE", "valeurs": [FRENCH_CODES[code_key]["titre"]]},
+                        {"facette": "DATE_VERSION", "singleDate": as_of_ms}],
+            "pageNumber": 1, "pageSize": 5, "operateur": "ET",
+            "sort": "PERTINENCE", "typePagination": "ARTICLE",
+        },
+    }
+    payload = await _piste_post(LEGIFRANCE_BASE, "/search", body)
+    for item in (payload or {}).get("results") or []:
+        for section in item.get("sections") or []:
+            for extract in section.get("extracts") or []:
+                if extract.get("id") and normalize_article_num(extract.get("num")) == num:
+                    return await _piste_post(LEGIFRANCE_BASE, "/consult/getArticle", {"id": extract["id"]})
+    return {}
+
+
 async def _fetch_article(ref: dict, as_of: str | None = None) -> list[dict]:
-    """Article en vigueur ; avec une date des faits, la version applicable à cette date,
-    suivie de la version actuelle quand elle diffère. Base locale d'abord, Légifrance sinon."""
-    rows = await _local_versions(ref["code"], ref["num"])
-    if rows:
-        current = local_article_source(ref["code"], pick_version(rows))
-        if not as_of:
-            return [current]
-        applicable_row = pick_version(rows, datetime.date.fromisoformat(as_of))
-        return _dated_sources(ref, as_of,
-                              local_article_source(ref["code"], applicable_row) if applicable_row else None, current)
-    payload = await _piste_post(
-        LEGIFRANCE_BASE,
-        "/consult/getArticleWithIdAndNum",
-        {"id": FRENCH_CODES[ref["code"]]["id"], "num": ref["num"]},
-    )
-    current = article_source(ref["code"], payload)
+    """Article en vigueur d'un code ou d'un texte non codifié ; avec une date des faits, la version
+    applicable à cette date, suivie de la version actuelle quand elle diffère.
+    Base locale d'abord (codes importés), Légifrance sinon."""
+    code_key = ref.get("code")
+    title = None
+    if code_key:
+        rows = await _local_versions(code_key, ref["num"])
+        if rows:
+            current = local_article_source(code_key, pick_version(rows))
+            if not as_of:
+                return [current]
+            applicable_row = pick_version(rows, datetime.date.fromisoformat(as_of))
+            return _dated_sources(ref, as_of,
+                                  local_article_source(code_key, applicable_row) if applicable_row else None, current)
+        text_id = FRENCH_CODES[code_key]["id"]
+    else:
+        identity = await _text_identity(ref["nature"], ref["numero"])
+        if not identity:
+            return []
+        text_id, title = identity
+    payload = await _piste_post(LEGIFRANCE_BASE, "/consult/getArticleWithIdAndNum", {"id": text_id, "num": ref["num"]})
+    if code_key and not (payload or {}).get("article"):
+        payload = await _code_article_by_search(code_key, ref["num"])
+    current = article_source(code_key, payload, title)
     if not current:
         return []
     if not as_of:
@@ -355,7 +416,7 @@ async def _fetch_article(ref: dict, as_of: str | None = None) -> list[dict]:
     if version_id == current["legifrance_id"]:
         applicable = current
     elif version_id:
-        applicable = article_source(ref["code"], await _piste_post(LEGIFRANCE_BASE, "/consult/getArticle", {"id": version_id}))
+        applicable = article_source(code_key, await _piste_post(LEGIFRANCE_BASE, "/consult/getArticle", {"id": version_id}), title)
     return _dated_sources(ref, as_of, applicable, current)
 
 
@@ -369,7 +430,8 @@ def _dated_sources(ref: dict, as_of: str, applicable: dict | None, current: dict
     return [applicable, {**current, "role": "current", "as_of": as_of}]
 
 
-async def _search_decisions(query: str, chamber: str | None, limit: int = 4) -> list[dict]:
+async def _search_decisions(query: str, chamber, limit: int = 4, **extra) -> list[dict]:
+    """Décisions Judilibre (Cour de cassation par défaut) pour l'analyse ; [] en cas d'échec."""
     params = {
         "query": query,
         "jurisdiction": "cc",
@@ -377,10 +439,79 @@ async def _search_decisions(query: str, chamber: str | None, limit: int = 4) -> 
         "sort": "scorepub",
         "order": "desc",
         "page_size": limit,
+        **extra,
     }
-    payload = await _piste_get(JUDILIBRE_BASE, "/search", params)
+    try:
+        payload = await _piste_get(JUDILIBRE_BASE, "/search", params)
+    except HTTPException:
+        return []
     decisions = [decision_source(item) for item in payload.get("results") or []]
     return [d for d in decisions if d and d["text"]]
+
+
+async def _legifrance_decisions(query: str, scope: str, limit: int) -> list[dict]:
+    """Décisions du Conseil d'État ou du Conseil constitutionnel (fonds Légifrance) pour l'analyse :
+    recherche par mots-clés puis lecture de chaque décision (sommaire, sinon début du texte)."""
+    as_of_ms = int(time.time() // 86400 * 86400 * 1000)
+    try:
+        payload = await _piste_post(LEGIFRANCE_BASE, "/search",
+                                    legifrance_search_body(query, scope, 0, limit, "TOUS_LES_MOTS_DANS_UN_CHAMP", as_of_ms))
+    except HTTPException:
+        return []
+    found = [r for r in legifrance_results(payload) if r.get("id")][:limit]
+
+    async def read(result: dict) -> dict | None:
+        resource = "juri"
+        try:
+            sheet = legifrance_decision_sheet(await _piste_post(LEGIFRANCE_BASE, f"/consult/{resource}", {"textId": result["id"]}))
+        except HTTPException:
+            sheet = None
+        summary = " ".join(s["summary"] for s in (sheet or {}).get("summaries") or [] if s.get("summary"))
+        body = ((sheet or {}).get("sections") or [{}])[0].get("text") or ""
+        text = summary or body or result.get("text") or ""
+        if not text:
+            return None
+        return {
+            "source": "legifrance_juri",
+            "id": result["id"],
+            "ref": (sheet or {}).get("ref") or result.get("title"),
+            "date": (sheet or {}).get("date") or result.get("date"),
+            "solution": (sheet or {}).get("solution"),
+            "ecli": (sheet or {}).get("ecli"),
+            "published": bool((sheet or {}).get("publication")),
+            "jurisdiction": scope,
+            "text": _clean_text(text)[:2000],
+            "url": result.get("url"),
+        }
+
+    read_all = await asyncio.gather(*[read(r) for r in found], return_exceptions=True)
+    return [d for d in read_all if isinstance(d, dict)]
+
+
+async def _gather_decisions(keywords: str, chamber: str | None, courts: list[str]) -> list[dict]:
+    """Jurisprudence pour l'analyse, en parallèle : formations solennelles de la Cour de cassation
+    (chambre mixte, assemblée plénière), arrêts publiés au Bulletin, arrêts les plus proches de la
+    question, puis, si utiles, cours d'appel, Conseil d'État et Conseil constitutionnel."""
+    searches = [
+        _search_decisions(keywords, ["mi", "pl"], 2, operator="and"),
+        _search_decisions(keywords, chamber, 3, operator="and", publication=["b"]),
+        _search_decisions(keywords, chamber, 4),
+    ]
+    if "ce" in courts:
+        searches.append(_legifrance_decisions(keywords, "cetat", 2))
+    if "constit" in courts:
+        searches.append(_legifrance_decisions(keywords, "constit", 1))
+    if "ca" in courts:
+        searches.append(_search_decisions(keywords, None, 2, operator="and", jurisdiction="ca"))
+    groups = await asyncio.gather(*searches, return_exceptions=True)
+    decisions: list[dict] = []
+    seen: set[str] = set()
+    for group in groups:
+        for decision in group if isinstance(group, list) else []:
+            if decision["id"] not in seen:
+                seen.add(decision["id"])
+                decisions.append(decision)
+    return decisions[:9]
 
 
 async def gather_french_sources(question: str, *, api_key: str | None, model: str,
@@ -400,6 +531,7 @@ async def gather_french_sources(question: str, *, api_key: str | None, model: st
     refs = extract_article_refs(question)
     keywords = question
     chamber = None
+    courts: list[str] = []
     if api_key:
         try:
             suggestion = await _suggest_french_refs(question, api_key, model)
@@ -412,14 +544,15 @@ async def gather_french_sources(question: str, *, api_key: str | None, model: st
             chamber = suggestion.get("chambre") if suggestion.get("chambre") in {
                 "soc", "comm", "civ1", "civ2", "civ3", "cr"
             } else None
+            courts = [c for c in suggestion.get("juridictions") or [] if c in {"ce", "constit", "ca"}]
         except Exception:
             pass
-    refs = refs[:8]
+    refs = refs[:10]
 
     as_of = facts["date"] if facts else None
     results = await asyncio.gather(
         *[_fetch_article(ref, as_of) for ref in refs],
-        _search_decisions(keywords, chamber),
+        _gather_decisions(keywords, chamber, courts),
         return_exceptions=True,
     )
     articles = [source for r in results[:-1] if isinstance(r, list) for source in r]

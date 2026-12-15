@@ -159,3 +159,29 @@ def test_french_analysis_reasons_at_the_facts_date(monkeypatch):
     assert "DATE DES FAITS : 2015-03-03, saisie par l'utilisateur" in prompt
     assert "VERSION APPLICABLE AUX FAITS du 2015-03-03" in prompt and "une année d'ancienneté" in prompt
     assert "VERSION EN VIGUEUR AUJOURD'HUI" in prompt
+
+
+def test_french_analysis_flags_citations_missing_from_sources(monkeypatch):
+    captured = {}
+    _bypass_guards(monkeypatch)
+    _install_fake_anthropic(
+        monkeypatch, captured,
+        '{"type": "analyse", "titre": "Appel", "principe": "Trois mois (CPC, art. 908) ; voir aussi l\'art. 910-3."}',
+    )
+    official = [{"source": "legifrance", "ref": "Code de procédure civile, art. 908", "code": "Code de procédure civile",
+                 "num": "908", "status": "en vigueur", "valid_from": "2024-09-01", "valid_until": None,
+                 "text": "A peine de caducité…", "url": "https://www.legifrance.gouv.fr/codes/article_lc/x",
+                 "legifrance_id": "LEGIARTI000048869023"}]
+
+    async def fake_gather(question, *, api_key, model, facts_date_input=None):
+        return {"sources": official, "facts": None}
+
+    monkeypatch.setattr("baobab.api.routes.legal_fr.gather_french_sources", fake_gather)
+    response = client.post(
+        "/api/v1/legal/analyze",
+        json={"question": "Délai pour conclure en appel ?", "country_code": "FR"},
+        headers={"X-User-Token": "token"},
+    )
+    assert response.status_code == 200
+    assert response.json()["unverified_citations"] == ["art. 910-3"]
+    assert "revirement" in captured["messages"][0]["content"]
