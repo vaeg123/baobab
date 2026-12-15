@@ -385,6 +385,8 @@ def context_block(source: dict) -> str:
     header = f"{source['ref']} — {source.get('solution') or 'solution non précisée'}"
     if source.get("published"):
         header += " — publiée" if source["source"] == "legifrance_juri" else " — publiée au Bulletin"
+    if source.get("landmark"):
+        header += " — arrêt de principe"
     if source.get("ecli"):
         header += f" — {source['ecli']}"
     return f"--- [{header}] ---\n{source['text'][:1500]}"

@@ -257,3 +257,55 @@ def test_broad_searches_keep_only_decisions_on_the_question(monkeypatch):
     monkeypatch.setattr(legal_fr, "_piste_get", fake_get)
     decisions = asyncio.run(legal_fr._gather_decisions("vice caché délai butoir", "civ1", []))
     assert [d["id"] for d in decisions] == ["mixte", "proche"]
+
+
+# ─── Arrêts de principe désignés par leur numéro ──────────────────────────────
+
+def test_landmark_numbers_are_normalised():
+    assert legal_fr.normalize_landmarks(["00-45.387", "n° 00-45.387", "Cass. soc., 10 juillet 2002, n° 99-43.334", "x", "12"]) == [
+        "00-45.387", "99-43.334"]
+    assert legal_fr.normalize_landmarks(None) == []
+
+
+def test_landmark_decisions_are_verified_on_judilibre_and_come_first(monkeypatch):
+    queries = []
+
+    async def fake_get(base, path, params):
+        queries.append(params["query"])
+        if params["query"] == '"00-45.387"':
+            return {"results": [
+                {**_judilibre("rectif", "soc", (), "Rectification d'erreur matérielle de la clause de non-concurrence."),
+                 "number": "00-45.387", "decision_date": "2002-10-01"},
+                {**_judilibre("principe", "soc", ("b",), "Une clause de non-concurrence n'est licite que si elle comporte une contrepartie financière."),
+                 "number": "00-45.387", "decision_date": "2002-07-10"},
+                {**_judilibre("autre-numero", "soc", ("b",)), "number": "00-45.388"},
+            ]}
+        if params["query"] == '"99-99.999"':  # numéro inventé : Judilibre ne le connaît pas
+            return {"results": []}
+        return {"results": [_judilibre("proche", "soc", summary="Clause de non-concurrence et contrepartie financière.")]}
+
+    monkeypatch.setattr(legal_fr, "_piste_get", fake_get)
+    decisions = asyncio.run(legal_fr._gather_decisions(
+        "clause non-concurrence contrepartie financière", "soc", [], ["00-45.387", "99-99.999"]))
+    assert [d["id"] for d in decisions] == ["principe", "proche"]
+    assert decisions[0]["landmark"] is True and "arrêt de principe" in context_block(decisions[0])
+    assert '"99-99.999"' in queries
+
+
+def test_gather_passes_suggested_landmarks(monkeypatch):
+    seen = {}
+
+    async def fake_suggest(question, api_key, model):
+        return {"articles": [], "jurisprudence": "non-concurrence", "chambre": "soc",
+                "arrets_de_principe": ["00-45.387"]}
+
+    async def fake_gather(keywords, chamber, courts, landmarks=None):
+        seen["landmarks"] = landmarks
+        return []
+
+    monkeypatch.setattr(legal_fr, "PISTE_CLIENT_ID", "id")
+    monkeypatch.setattr(legal_fr, "PISTE_CLIENT_SECRET", "secret")
+    monkeypatch.setattr(legal_fr, "_suggest_french_refs", fake_suggest)
+    monkeypatch.setattr(legal_fr, "_gather_decisions", fake_gather)
+    asyncio.run(legal_fr.gather_french_sources("Clause de non-concurrence ?", api_key="k", model="m"))
+    assert seen["landmarks"] == ["00-45.387"]

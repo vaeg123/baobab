@@ -285,10 +285,13 @@ Pense aux textes de procédure (délais, prescription), aux dispositions transit
 récentes qui créent des régimes distincts.
 Réponds UNIQUEMENT par un objet JSON, sans texte autour :
 {{"articles": [{{"code": "travail", "num": "L1232-1"}}, {{"nature": "loi", "numero": "85-677", "num": "3"}}],
-  "jurisprudence": "mots clés", "chambre": "soc", "juridictions": ["ce"],
+  "jurisprudence": "mots clés", "chambre": "soc", "juridictions": ["ce"], "arrets_de_principe": ["00-45.387"],
   "date_faits": "2015-03-03", "precision_date": "jour"}}
 « jurisprudence » : 3 à 6 mots-clés précis, sans mots vides (ils doivent tous figurer dans les décisions).
 « chambre » vaut soc, comm, civ1, civ2, civ3, cr ou null.
+« arrets_de_principe » : numéros de pourvoi (forme 00-45.387) d'au plus 3 arrêts de principe de la Cour
+de cassation qui commandent la réponse (revirement, arrêt fondateur, chambre mixte), seulement si tu es
+sûr du numéro ; ils seront vérifiés sur Judilibre et écartés s'ils n'existent pas ; sinon [].
 « juridictions » : liste parmi "ce" (Conseil d'État, droit public), "constit" (Conseil constitutionnel,
 QPC) et "ca" (cours d'appel, appréciation des faits), seulement si elles sont utiles ; sinon [].
 « date_faits » : date (AAAA-MM-JJ) des faits juridiquement déterminants (licenciement, signature,
@@ -509,40 +512,73 @@ def _on_topic(decision: dict, roots: list[str]) -> bool:
     return found >= max(2, (len(roots) + 1) // 2) if len(roots) > 1 else found == 1
 
 
-async def _gather_decisions(keywords: str, chamber: str | None, courts: list[str]) -> list[dict]:
-    """Jurisprudence pour l'analyse, en parallèle : formations solennelles de la Cour de cassation
-    (chambre mixte, assemblée plénière), arrêts publiés au Bulletin, arrêts les plus proches de la
-    question, puis, si utiles, cours d'appel, Conseil d'État et Conseil constitutionnel."""
-    searches = [
-        _search_decisions(keywords, ["mi", "pl"], 4, operator="and"),
-        _search_decisions(keywords, chamber, 5, operator="and", publication=["b"]),
-        _search_decisions(keywords, chamber, 5),
+_POURVOI = re.compile(r"\d{2}-\d{2}\.\d{3}")
+
+
+def normalize_landmarks(items, limit: int = 3) -> list[str]:
+    """Numéros de pourvoi d'arrêts de principe proposés par le modèle (« 00-45.387 »)."""
+    numbers: list[str] = []
+    for item in items if isinstance(items, list) else []:
+        match = _POURVOI.search(str(item or ""))
+        if match and match.group(0) not in numbers:
+            numbers.append(match.group(0))
+    return numbers[:limit]
+
+
+async def _landmark_decision(number: str) -> list[dict]:
+    """Arrêt de la Cour de cassation retrouvé sur Judilibre par son numéro de pourvoi.
+    Un numéro inconnu de Judilibre ne donne rien : aucune décision n'est inventée."""
+    try:
+        payload = await _piste_get(JUDILIBRE_BASE, "/search", {
+            "query": f'"{number}"', "jurisdiction": "cc", "sort": "date", "order": "asc", "page_size": 10,
+        })
+    except HTTPException:
+        return []
+    matches = [item for item in payload.get("results") or []
+               if number == item.get("number") or number in (item.get("numbers") or [])]
+    # l'arrêt lui-même plutôt qu'une rectification ou un arrêt de renvoi : publié d'abord, puis le plus ancien
+    matches.sort(key=lambda item: (not set(item.get("publication") or []) & {"b", "r", "l"}, item.get("decision_date") or ""))
+    for item in matches:
+        decision = decision_source(item)
+        if decision and decision["text"]:
+            return [{**decision, "landmark": True}]
+    return []
+
+
+async def _gather_decisions(keywords: str, chamber: str | None, courts: list[str],
+                            landmarks: list[str] | None = None) -> list[dict]:
+    """Jurisprudence pour l'analyse, en parallèle : arrêts de principe désignés par leur numéro et
+    vérifiés sur Judilibre, formations solennelles de la Cour de cassation (chambre mixte, assemblée
+    plénière), arrêts publiés au Bulletin, arrêts les plus proches de la question, puis, si utiles,
+    Conseil d'État, Conseil constitutionnel et cours d'appel."""
+    # (recherche, nombre gardé, recherche large dont les résultats doivent porter sur la question)
+    plan: list[tuple] = [(_landmark_decision(n), 1, False) for n in landmarks or []]
+    plan += [
+        (_search_decisions(keywords, ["mi", "pl"], 4, operator="and"), 2, True),
+        (_search_decisions(keywords, chamber, 5, operator="and", publication=["b"]), 3, True),
+        (_search_decisions(keywords, chamber, 5), 4, False),
     ]
-    # rang de chaque recherche : 0 solennelle, 1 Bulletin, 2 la plus proche (gardée telle quelle)…
-    broad = {0, 1, 5}
     if "ce" in courts:
-        searches.append(_legifrance_decisions(keywords, "cetat", 2))
+        plan.append((_legifrance_decisions(keywords, "cetat", 2), 2, False))
     if "constit" in courts:
-        searches.append(_legifrance_decisions(keywords, "constit", 1))
+        plan.append((_legifrance_decisions(keywords, "constit", 1), 1, False))
     if "ca" in courts:
-        searches.append(_search_decisions(keywords, None, 4, operator="and", jurisdiction="ca"))
-        broad.add(len(searches) - 1)
-    groups = await asyncio.gather(*searches, return_exceptions=True)
+        plan.append((_search_decisions(keywords, None, 4, operator="and", jurisdiction="ca"), 2, True))
+    groups = await asyncio.gather(*[search for search, _, _ in plan], return_exceptions=True)
     roots = _keyword_roots(keywords)
-    caps = {0: 2, 1: 3, 2: 4}
     decisions: list[dict] = []
     seen: set[str] = set()
-    for rank, group in enumerate(groups):
+    for (_, cap, broad), group in zip(plan, groups):
         kept = 0
         for decision in group if isinstance(group, list) else []:
-            if decision["id"] in seen or (rank in broad and not _on_topic(decision, roots)):
+            if decision["id"] in seen or (broad and not _on_topic(decision, roots)):
                 continue
-            if kept >= caps.get(rank, 2):
+            if kept >= cap:
                 break
             seen.add(decision["id"])
             decisions.append(decision)
             kept += 1
-    return decisions[:10]
+    return decisions[:12]
 
 
 async def gather_french_sources(question: str, *, api_key: str | None, model: str,
@@ -563,6 +599,7 @@ async def gather_french_sources(question: str, *, api_key: str | None, model: st
     keywords = question
     chamber = None
     courts: list[str] = []
+    landmarks: list[str] = []
     if api_key:
         try:
             suggestion = await _suggest_french_refs(question, api_key, model)
@@ -576,6 +613,7 @@ async def gather_french_sources(question: str, *, api_key: str | None, model: st
                 "soc", "comm", "civ1", "civ2", "civ3", "cr"
             } else None
             courts = [c for c in suggestion.get("juridictions") or [] if c in {"ce", "constit", "ca"}]
+            landmarks = normalize_landmarks(suggestion.get("arrets_de_principe"))
         except Exception:
             pass
     refs = refs[:10]
@@ -583,7 +621,7 @@ async def gather_french_sources(question: str, *, api_key: str | None, model: st
     as_of = facts["date"] if facts else None
     results = await asyncio.gather(
         *[_fetch_article(ref, as_of) for ref in refs],
-        _gather_decisions(keywords, chamber, courts),
+        _gather_decisions(keywords, chamber, courts, landmarks),
         return_exceptions=True,
     )
     articles = [source for r in results[:-1] if isinstance(r, list) for source in r]
