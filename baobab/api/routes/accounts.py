@@ -672,6 +672,44 @@ async def check_and_increment_analyses_quota(user_token: str) -> dict:
     }
 
 
+QUALIFICATION_CREDIT_SECONDS = 3600
+
+
+async def grant_qualification_credit(user_token: str) -> None:
+    """Après une qualification des faits (qui a consommé une unité), l'analyse des pistes
+    retenues dans l'heure ne décompte pas d'unité supplémentaire (choix du 2026-12-15)."""
+    workspace = await require_workspace_service(user_token, "legal_search")
+    workspace["qualification_credit_until"] = (
+        datetime.now(UTC) + timedelta(seconds=QUALIFICATION_CREDIT_SECONDS)
+    ).isoformat()
+    await _save_workspace(workspace)
+
+
+async def analysis_quota(user_token: str, from_qualification: bool = False) -> dict:
+    """Quota d'une analyse : le crédit laissé par une qualification récente est consommé
+    s'il existe ; sinon une unité est décomptée comme d'habitude."""
+    if from_qualification:
+        workspace = await require_workspace_service(user_token, "legal_search")
+        until = workspace.get("qualification_credit_until")
+        if until and until > datetime.now(UTC).isoformat():
+            workspace.pop("qualification_credit_until", None)
+            workspace["updated_at"] = datetime.now(UTC).isoformat()
+            await _save_workspace(workspace)
+            plan = workspace.get("plan", SubscriptionPlan.FREE)
+            limit = PLAN_CATALOG[plan]["analyses_daily_limit"]
+            used = workspace.get("analyses_today", 0)
+            return {
+                "allowed": True,
+                "used": used,
+                "limit": limit,
+                "remaining": (limit - used) if limit is not None else None,
+                "plan": plan,
+                "workspace_id": workspace["workspace_id"],
+                "from_qualification": True,
+            }
+    return await check_and_increment_analyses_quota(user_token)
+
+
 async def refund_analysis_quota(user_token: str) -> None:
     """Release one quota reservation after an AI provider failure."""
     workspace = await _find_workspace_by_token(user_token)

@@ -442,7 +442,30 @@ FRENCH_PROMPT_RULES = (
     "soumise à la non-rétroactivité des lois), sauf si la décision a expressément différé ses effets.\n"
     "Quand une réforme a créé des régimes distincts (procédure, date d'entrée en vigueur, type de "
     "contrat, circuit procédural), présente chaque régime et dis lequel s'applique ou de quoi cela dépend.\n"
+    "POINTS DE VIGILANCE : ajoute TOUJOURS au JSON un champ « vigilance » : {\"delais\": [{\"objet\": "
+    "\"Prescription de l'action\", \"annees\": 5, \"mois\": 0, \"jours\": 0, \"point_de_depart\": "
+    "\"AAAA-MM-JJ ou null\", \"point_de_depart_libelle\": \"…\", \"fondement\": \"C. civ., art. 2224\"}], "
+    "\"prealables\": [\"mise en demeure, conciliation, médiation obligatoire…\"], \"competence\": "
+    "\"juridiction compétente\", \"preuve\": [\"charge de la preuve et pièces à réunir\"]}. Donne les "
+    "durées en nombres ; Baobab calcule lui-même les dates limites. Sans objet : listes vides.\n"
 )
+
+
+def normalize_vigilance(raw, today: date | None = None) -> dict | None:
+    """Points de vigilance d'une analyse : délais recalculés par Baobab, listes bornées."""
+    if not isinstance(raw, dict):
+        return None
+
+    def strings(values):
+        return [_clean(str(v))[:300] for v in (values if isinstance(values, list) else []) if _clean(str(v or ""))][:6]
+
+    result = {
+        "delais": [compute_deadline(d, today) for d in (raw.get("delais") or [])[:6] if isinstance(d, dict)],
+        "prealables": strings(raw.get("prealables")),
+        "competence": _clean(str(raw.get("competence") or ""))[:300] or None,
+        "preuve": strings(raw.get("preuve")),
+    }
+    return result if any(result.values()) else None
 
 
 # ─── Rubrique « Droit français » : recherche et fiche article ──────────────────
@@ -802,3 +825,146 @@ def parse_reference(query: str) -> dict | None:
     if match and len(text.split()) <= 6:
         return {"kind": "rg", "number": match.group(1)}
     return None
+
+
+# ─── Des faits au droit : délais calculés ──────────────────────────────────────
+
+def add_duration(start: date, years: int = 0, months: int = 0, days: int = 0) -> date:
+    """Date de fin d'un délai exprimé en années, mois et jours (le mois trop court s'arrête
+    à son dernier jour : 31 janvier + 1 mois = 28 ou 29 février)."""
+    import calendar
+    from datetime import timedelta
+    total = start.year * 12 + (start.month - 1) + years * 12 + months
+    year, month = divmod(total, 12)
+    month += 1
+    day = min(start.day, calendar.monthrange(year, month)[1])
+    return date(year, month, day) + timedelta(days=days)
+
+
+def _int(value) -> int:
+    try:
+        return max(0, int(value or 0))
+    except (TypeError, ValueError):
+        return 0
+
+
+def compute_deadline(item: dict, today: date | None = None) -> dict:
+    """Délai proposé par le modèle ({objet, annees, mois, jours, point_de_depart, …}) complété
+    par Baobab : date limite et état (expiré, à échéance proche, en cours, à calculer)."""
+    today = today or date.today()
+    years, months, days = _int(item.get("annees")), _int(item.get("mois")), _int(item.get("jours"))
+    parts = [f"{years} an{'s' if years > 1 else ''}" if years else "",
+             f"{months} mois" if months else "",
+             f"{days} jour{'s' if days > 1 else ''}" if days else ""]
+    result = {
+        "objet": _clean(str(item.get("objet") or "Délai")),
+        "duree": " ".join(p for p in parts if p) or None,
+        "point_de_depart": None,
+        "point_de_depart_libelle": _clean(str(item.get("point_de_depart_libelle") or "")) or None,
+        "fondement": _clean(str(item.get("fondement") or "")) or None,
+        "echeance": None,
+        "etat": "a_calculer",
+        "jours_restants": None,
+    }
+    start = facts_date(item.get("point_de_depart"))
+    if not start or not (years or months or days):
+        return result
+    begin = date.fromisoformat(start["date"])
+    end = add_duration(begin, years, months, days)
+    remaining = (end - today).days
+    result.update(point_de_depart=begin.isoformat(), echeance=end.isoformat(), jours_restants=remaining,
+                  etat="expire" if remaining < 0 else "proche" if remaining <= 60 else "en_cours")
+    return result
+
+
+QUALIFY_PROMPT = """Tu es BAOBAB et tu aides un avocat français à passer des faits au droit.
+L'avocat raconte les faits en langage courant ; ta tâche est la QUALIFICATION JURIDIQUE :
+proposer 2 à 4 qualifications possibles, de la plus solide à la plus fragile, y compris celles
+qu'invoquerait l'adversaire, et identifier les faits manquants dont dépend la solution.
+Aujourd'hui : {today}.
+
+Pour chaque qualification :
+- « fondements » : articles de codes {{"code": "<clé>", "num": "<numéro>"}} (clés : {codes}) ou de
+  textes non codifiés {{"nature": "loi|ordonnance|decret", "numero": "85-677", "num": "3"}} ; au plus 5 ;
+- « arrets_de_principe » : numéros de pourvoi (forme 00-45.387) d'arrêts de principe dont tu es sûr ; sinon [] ;
+- « conditions » : chaque condition à prouver, son « etat » (etabli, a_prouver ou douteux) au vu des
+  faits racontés, les « faits » qui s'y rapportent et les « preuves » utiles (pièces à réunir) ;
+- « delais » : prescription et délais pour agir, avec la durée en nombres (« annees », « mois »,
+  « jours »), le « point_de_depart » (date AAAA-MM-JJ tirée des faits, sinon null) et son libellé,
+  et le « fondement » ; Baobab calcule lui-même la date limite ;
+- « juridiction » compétente et « prealables » (mise en demeure, conciliation, médiation…).
+« questions » : 3 à 5 questions sur les faits manquants qui changent la qualification ou la solution,
+avec « pourquoi » et des « choix » courts.
+« vigilance » : pièges de procédure ou de preuve communs à toutes les pistes.
+N'affirme rien que tu ne saurais fonder ; les fondements et arrêts seront vérifiés sur Légifrance
+et Judilibre, et ceux qui n'existent pas seront signalés à l'avocat.
+
+Réponds UNIQUEMENT par un objet JSON, sans texte autour :
+{{"faits_retenus": [{{"fait": "…", "date": "2024-05-02"}}],
+  "date_faits": "2024-05-02", "precision_date": "jour",
+  "qualifications": [{{"titre": "…", "solidite": "forte|moyenne|faible", "pourquoi": "…",
+    "fondements": [{{"code": "civil", "num": "1242"}}], "arrets_de_principe": [],
+    "conditions": [{{"condition": "…", "etat": "a_prouver", "faits": "…", "preuves": "…"}}],
+    "delais": [{{"objet": "Prescription de l'action", "annees": 5, "mois": 0, "jours": 0,
+      "point_de_depart": "2024-05-02", "point_de_depart_libelle": "jour du dommage", "fondement": "C. civ., art. 2224"}}],
+    "juridiction": "…", "prealables": ["…"]}}],
+  "questions": [{{"question": "…", "pourquoi": "…", "choix": ["Oui", "Non", "Je ne sais pas"]}}],
+  "vigilance": ["…"]}}
+
+Faits racontés par l'avocat :
+{facts}"""
+
+
+_ETATS = {"etabli", "a_prouver", "douteux"}
+_SOLIDITES = {"forte", "moyenne", "faible"}
+
+
+def normalize_qualification(raw: dict, today: date | None = None) -> dict:
+    """Met en forme la qualification proposée par le modèle : champs bornés, délais calculés.
+    La vérification des fondements et des arrêts se fait ensuite sur Légifrance et Judilibre."""
+    raw = raw if isinstance(raw, dict) else {}
+
+    def text(value, limit=600):
+        return _clean(str(value or ""))[:limit]
+
+    def strings(values, limit=6):
+        return [text(v, 300) for v in (values if isinstance(values, list) else []) if text(v, 300)][:limit]
+
+    qualifications = []
+    for item in (raw.get("qualifications") or [])[:4]:
+        if not isinstance(item, dict) or not text(item.get("titre")):
+            continue
+        conditions = []
+        for c in (item.get("conditions") or [])[:8]:
+            if isinstance(c, dict) and text(c.get("condition")):
+                etat = str(c.get("etat") or "").strip().lower()
+                conditions.append({"condition": text(c.get("condition"), 300),
+                                   "etat": etat if etat in _ETATS else "a_prouver",
+                                   "faits": text(c.get("faits"), 400) or None,
+                                   "preuves": text(c.get("preuves"), 300) or None})
+        solidite = str(item.get("solidite") or "").strip().lower()
+        qualifications.append({
+            "titre": text(item.get("titre"), 160),
+            "solidite": solidite if solidite in _SOLIDITES else "moyenne",
+            "pourquoi": text(item.get("pourquoi"), 500) or None,
+            "fondements_proposes": normalize_suggested_refs(item.get("fondements"), limit=5),
+            "arrets_proposes": [n for n in (re.findall(r"\d{2}-\d{2}\.\d{3}", " ".join(map(str, item.get("arrets_de_principe") or []))))][:3],
+            "conditions": conditions,
+            "delais": [compute_deadline(d, today) for d in (item.get("delais") or [])[:4] if isinstance(d, dict)],
+            "juridiction": text(item.get("juridiction"), 300) or None,
+            "prealables": strings(item.get("prealables"), 4),
+        })
+    questions = []
+    for q in (raw.get("questions") or [])[:5]:
+        if isinstance(q, dict) and text(q.get("question")):
+            questions.append({"question": text(q.get("question"), 300), "pourquoi": text(q.get("pourquoi"), 300) or None,
+                              "choix": strings(q.get("choix"), 5) or ["Oui", "Non", "Je ne sais pas"]})
+    facts = [{"fait": text(f.get("fait"), 300), "date": (facts_date(f.get("date")) or {}).get("date")}
+             for f in (raw.get("faits_retenus") or [])[:10] if isinstance(f, dict) and text(f.get("fait"))]
+    return {
+        "faits_retenus": facts,
+        "date_faits": facts_date(raw.get("date_faits"), raw.get("precision_date")),
+        "qualifications": qualifications,
+        "questions": questions,
+        "vigilance": strings(raw.get("vigilance"), 6),
+    }

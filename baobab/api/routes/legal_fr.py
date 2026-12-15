@@ -21,11 +21,12 @@ import time
 from typing import Any
 
 import httpx
-from fastapi import APIRouter, Header, HTTPException, Query
+from fastapi import APIRouter, Header, HTTPException, Query, Request
 from pydantic import BaseModel
 
 from baobab.api.routes.accounts import require_workspace_service
 from baobab.core.analysis_json import parse_analysis_json
+from baobab.rate_limit import client_ip, enforce_rate_limit
 from baobab.core.french_law import (
     FRENCH_CODES,
     JUDILIBRE_CHAMBERS,
@@ -47,6 +48,8 @@ from baobab.core.french_law import (
     normalize_suggested_refs,
     normalize_article_num,
     parse_reference,
+    QUALIFY_PROMPT,
+    normalize_qualification,
     pick_text_result,
 )
 from baobab.core.french_decisions import cites, followup_queries, same_case, judilibre_sheet, legifrance_decision_sheet
@@ -628,6 +631,124 @@ async def gather_french_sources(question: str, *, api_key: str | None, model: st
     articles = [source for r in results[:-1] if isinstance(r, list) for source in r]
     decisions = results[-1] if isinstance(results[-1], list) else []
     return {"sources": articles + decisions, "facts": facts}
+
+
+# ─── Des faits au droit : qualification des faits ─────────────────────────────
+
+class QualifyRequest(BaseModel):
+    facts: str
+    facts_date: str | None = None
+
+
+async def _qualify_with_model(facts: str, api_key: str, model: str) -> dict:
+    import anthropic
+
+    client = anthropic.AsyncAnthropic(api_key=api_key)
+    message = await client.beta.messages.create(
+        model=model,
+        max_tokens=8000,
+        output_config={"effort": "low"},
+        betas=["server-side-fallback-2026-07-01"],
+        fallbacks="default",
+        messages=[{"role": "user", "content": QUALIFY_PROMPT.format(
+            today=datetime.date.today().isoformat(), codes=_CODES_FOR_PROMPT, facts=facts)}],
+    )
+    if message.stop_reason == "refusal":
+        return {}
+    return parse_analysis_json("".join(b.text for b in message.content if b.type == "text")) or {}
+
+
+def _ref_key(ref: dict) -> tuple:
+    return (ref.get("code"), ref.get("nature"), ref.get("numero"), ref.get("num"))
+
+
+def _ref_label(ref: dict) -> str:
+    if ref.get("code"):
+        return f"{FRENCH_CODES[ref['code']]['titre']}, art. {ref['num']}"
+    nature = {"loi": "Loi", "ordonnance": "Ordonnance", "decret": "Décret"}.get(ref.get("nature"), "Texte")
+    return f"{nature} n° {ref.get('numero')}" + (f", art. {ref['num']}" if ref.get("num") else "")
+
+
+async def verify_qualification(result: dict, as_of: str | None) -> dict:
+    """Chaque fondement proposé est cherché sur Légifrance (version applicable aux faits) et
+    chaque arrêt de principe sur Judilibre ; ce qui n'y est pas est marqué « à vérifier »."""
+    refs = {}
+    numbers = set()
+    for q in result["qualifications"]:
+        for ref in q["fondements_proposes"]:
+            refs.setdefault(_ref_key(ref), ref)
+        numbers.update(q["arrets_proposes"])
+    keys, numbers = list(refs), sorted(numbers)
+    found = await asyncio.gather(
+        *[_fetch_article(refs[k], as_of) for k in keys],
+        *[_landmark_decision(n) for n in numbers],
+        return_exceptions=True,
+    )
+    articles = {k: (r[0] if isinstance(r, list) and r else None) for k, r in zip(keys, found[:len(keys)])}
+    decisions = {n: (r[0] if isinstance(r, list) and r else None) for n, r in zip(numbers, found[len(keys):])}
+    for q in result["qualifications"]:
+        q["fondements"] = []
+        for ref in q.pop("fondements_proposes"):
+            source = articles.get(_ref_key(ref))
+            q["fondements"].append({
+                "label": source["ref"] if source else _ref_label(ref),
+                "verified": bool(source),
+                "url": source.get("url") if source else None,
+                "extrait": (source.get("text") or "")[:400] if source else None,
+                "code": ref.get("code"), "num": ref.get("num"),
+            })
+        q["arrets"] = []
+        for number in q.pop("arrets_proposes"):
+            source = decisions.get(number)
+            q["arrets"].append({
+                "label": source["ref"] if source else f"Cass., pourvoi n° {number}",
+                "verified": bool(source),
+                "id": source.get("id") if source else None,
+                "solution": source.get("solution") if source else None,
+            })
+    return result
+
+
+@router.post("/legal-fr/qualify")
+async def qualify_facts(req: QualifyRequest, http_request: Request, x_user_token: str | None = Header(default=None)):
+    """Des faits au droit : qualifications possibles, conditions, délais calculés, juridiction,
+    questions sur les faits manquants. Compte une analyse ; l'analyse des pistes retenues dans
+    l'heure qui suit ne décompte pas d'unité supplémentaire."""
+    from baobab.api.routes.accounts import (
+        check_and_increment_analyses_quota, grant_qualification_credit, refund_analysis_quota,
+    )
+    from baobab.api.routes.legal import ANALYSIS_MODEL
+
+    facts = (req.facts or "").strip()
+    if len(facts) < 20:
+        raise HTTPException(422, "Racontez les faits en quelques phrases.")
+    if len(facts) > 6000:
+        raise HTTPException(422, "Récit trop long (6 000 caractères au plus).")
+    entered = facts_date(req.facts_date)
+    if req.facts_date and not entered:
+        raise HTTPException(422, "Date des faits invalide (AAAA-MM-JJ).")
+    api_key = os.environ.get("ANTHROPIC_API_KEY", "")
+    if not api_key:
+        raise HTTPException(503, "Service d'analyse indisponible.")
+    await enforce_rate_limit(key=f"legal-analyze:{client_ip(http_request)}", limit=30, window_seconds=3600)
+    quota = await check_and_increment_analyses_quota(x_user_token)
+    try:
+        raw = await _qualify_with_model(facts + (f"\nDate des faits indiquée par l'avocat : {entered['date']}" if entered else ""),
+                                        api_key, ANALYSIS_MODEL)
+    except Exception:
+        raw = {}
+    result = normalize_qualification(raw)
+    if not result["qualifications"]:
+        await refund_analysis_quota(x_user_token)
+        raise HTTPException(502, "La qualification n'a pas pu être établie ; réessayez ou reformulez les faits.")
+    if entered:
+        result["date_faits"] = {**entered, "origin": "saisie"}
+    elif result["date_faits"]:
+        result["date_faits"]["origin"] = "question"
+    as_of = result["date_faits"]["date"] if result["date_faits"] else None
+    result = await verify_qualification(result, as_of)
+    await grant_qualification_credit(x_user_token)
+    return {**result, "quota": quota}
 
 
 # ─── Rubrique « Droit français » : recherche unifiée et fiche article ─────────

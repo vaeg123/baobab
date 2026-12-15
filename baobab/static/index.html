@@ -986,7 +986,29 @@
       background: var(--bg); border: 1px solid var(--border); border-radius: 8px; color: var(--text);
     }
     .ask-field input { min-width: 150px; }
-    .ask-submit { margin-left: auto; display: flex; align-items: center; gap: 12px; }
+    .ask-submit { margin-left: auto; display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+    .ask-btn-alt { background: transparent; border: 1px solid var(--gold); color: var(--gold); }
+    .qf-card { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px; margin: 0 1rem 12px; }
+    .qf-card.qf-on { border-color: var(--gold); box-shadow: 0 0 0 1px var(--gold) inset; }
+    .qf-head { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; text-transform: none; letter-spacing: normal; font-size: inherit; margin: 0; }
+    .qf-card input[type=checkbox], .qf-q input[type=radio] { width: auto; flex: none; margin: 0 4px 0 0; accent-color: var(--gold); }
+    .qf-q label { text-transform: none; letter-spacing: normal; display: inline-flex; align-items: center; margin: 0; color: var(--fg); }
+    .qf-title { font-size: 15px; font-weight: 700; color: var(--text); }
+    .qf-badge { font-size: 11px; padding: 2px 8px; border-radius: 10px; border: 1px solid var(--border); color: var(--sub); }
+    .qf-badge.forte { color: #2e7d4f; border-color: #2e7d4f; }
+    .qf-badge.faible { color: var(--clay); border-color: var(--clay); }
+    .qf-sec { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--sub); margin: 12px 0 4px; font-weight: 700; }
+    .qf-list { margin: 0; padding-left: 18px; font-size: 13px; line-height: 1.6; color: var(--fg); }
+    .qf-ok { color: #2e7d4f; font-weight: 700; }
+    .qf-warn { color: var(--clay); font-weight: 700; }
+    .qf-deadline { font-size: 13px; line-height: 1.6; padding: 6px 10px; border-left: 3px solid var(--border); margin: 4px 0; border-radius: 4px; }
+    .qf-deadline.expire { border-color: var(--red); background: rgba(220,60,60,0.07); }
+    .qf-deadline.proche { border-color: var(--clay); background: rgba(191,78,30,0.07); }
+    .qf-deadline.en_cours { border-color: #2e7d4f; }
+    .qf-q { margin: 0 1rem 10px; font-size: 13px; }
+    .qf-q .qf-choices { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 4px; }
+    .qf-q label { border: 1px solid var(--border); border-radius: 14px; padding: 3px 10px; cursor: pointer; font-size: 12.5px; }
+    .qf-q input { margin-right: 4px; }
     .ask-kbd { font-size: 11px; color: var(--sub); opacity: 0.85; white-space: nowrap; }
     .ask-btn { padding: 11px 22px; font-size: 14px; font-weight: 700; border-radius: 10px; white-space: nowrap;
       box-shadow: 0 6px 16px -8px rgba(191,78,30,0.8); }
@@ -3201,6 +3223,7 @@
               </label>
               <div class="ask-submit">
                 <span class="ask-kbd">Ctrl + Entrée</span>
+                <button class="btn btn-secondary ask-btn ask-btn-alt" onclick="qualifierFaits()" id="qualify-btn" title="Droit français : à partir d'un récit en langage courant, Baobab propose les qualifications possibles, les conditions à prouver, les délais et les questions à poser au client">Qualifier les faits</button>
                 <button class="btn btn-primary ask-btn" onclick="analyserQuestion()" id="question-btn">Analyser ma question →</button>
               </div>
             </div>
@@ -8011,8 +8034,131 @@ function frSourceVersionLabel(s) {
   return escHtml(s.status || '') + (s.valid_from ? ' depuis le ' + escHtml(s.valid_from) : '');
 }
 
-function analyserQuestion() {
-  const texte = document.getElementById('legal_question').value.trim();
+// ─── Des faits au droit : qualification des faits (droit français) ───────────
+const QF_ETATS = { etabli: ['✓', 'établi par les faits', 'qf-ok'], a_prouver: ['○', 'à prouver', ''], douteux: ['!', 'douteux', 'qf-warn'] };
+
+function frDeadlineHtml(d) {
+  const when = d.echeance
+    ? `date limite <strong>${escHtml(frLongDate(d.echeance))}</strong>` + (d.etat === 'expire' ? ` — <strong class="qf-warn">délai expiré depuis ${pluralFr(-d.jours_restants, 'jour')}</strong>` : d.etat === 'proche' ? ` — <strong class="qf-warn">expire dans ${pluralFr(d.jours_restants, 'jour')}</strong>` : ` — dans ${pluralFr(d.jours_restants, 'jour')}`)
+    : '<span class="qf-warn">date limite à calculer</span> : point de départ à établir';
+  return `<div class="qf-deadline ${escHtml(d.etat || '')}"><strong>${escHtml(d.objet)}</strong>${d.duree ? ' · ' + escHtml(d.duree) : ''}${d.point_de_depart_libelle ? ' à compter du ' + escHtml(d.point_de_depart_libelle) : ''}${d.point_de_depart ? ' (' + escHtml(frDate(d.point_de_depart)) + ')' : ''}${d.fondement ? ' · <span style="color:var(--sub)">' + escHtml(d.fondement) + '</span>' : ''}<br>${when}</div>`;
+}
+
+function frVigilanceHtml(v) {
+  if (!v) return '';
+  const list = (items) => `<ul class="qf-list">${items.map(x => `<li>${escHtml(x)}</li>`).join('')}</ul>`;
+  return `
+    <div class="qf-card" style="border-left:3px solid var(--clay)">
+      <div class="qf-title">Points de vigilance</div>
+      ${(v.delais || []).length ? `<div class="qf-sec">Prescription et délais</div>${v.delais.map(frDeadlineHtml).join('')}<div style="font-size:11.5px;color:var(--sub)">Dates limites calculées par Baobab à partir des dates indiquées ; vérifiez les causes d’interruption ou de suspension.</div>` : ''}
+      ${(v.prealables || []).length ? `<div class="qf-sec">Formalités préalables</div>${list(v.prealables)}` : ''}
+      ${v.competence ? `<div class="qf-sec">Juridiction compétente</div><div style="font-size:13px">${escHtml(v.competence)}</div>` : ''}
+      ${(v.preuve || []).length ? `<div class="qf-sec">Preuve et pièces à réunir</div>${list(v.preuve)}` : ''}
+    </div>`;
+}
+
+function qfRefHtml(f) {
+  const label = escHtml(f.label);
+  if (!f.verified) return `<li>${label} — <span class="qf-warn">à vérifier</span> <span style="color:var(--sub)">(introuvable sur Légifrance ou Judilibre)</span></li>`;
+  const link = f.url ? ` <a href="${escHtml(f.url)}" target="_blank" rel="noopener" class="bsc-link">↗</a>` : '';
+  return `<li><span class="qf-ok">✓</span> ${label}${f.solution ? ' · ' + escHtml(frSolutionLabel(f.solution) || '') : ''}${link}${f.extrait ? `<div style="font-size:12px;color:var(--sub)">${escHtml(f.extrait.slice(0, 220))}${f.extrait.length > 220 ? '…' : ''}</div>` : ''}</li>`;
+}
+
+function renderQualification(data) {
+  const fd = data.date_faits;
+  const quals = data.qualifications || [];
+  const cards = quals.map((q, i) => `
+    <div class="qf-card ${i === 0 ? 'qf-on' : ''}" id="qf-card-${i}">
+      <label class="qf-head" style="cursor:pointer">
+        <input type="checkbox" class="qf-pick" value="${i}" ${i === 0 ? 'checked' : ''} onchange="document.getElementById('qf-card-${i}').classList.toggle('qf-on', this.checked)">
+        <span class="qf-title">${i + 1}. ${escHtml(q.titre)}</span>
+        <span class="qf-badge ${escHtml(q.solidite)}">piste ${q.solidite === 'forte' ? 'solide' : q.solidite === 'faible' ? 'fragile' : 'possible'}</span>
+      </label>
+      ${q.pourquoi ? `<div style="font-size:13px;color:var(--fg);margin-top:6px;line-height:1.6">${escHtml(q.pourquoi)}</div>` : ''}
+      ${(q.fondements || []).length || (q.arrets || []).length ? `<div class="qf-sec">Fondements</div><ul class="qf-list">${[...(q.fondements || []), ...(q.arrets || [])].map(qfRefHtml).join('')}</ul>` : ''}
+      ${(q.conditions || []).length ? `<div class="qf-sec">Conditions à réunir</div><ul class="qf-list" style="list-style:none;padding-left:0">${q.conditions.map(c => { const e = QF_ETATS[c.etat] || QF_ETATS.a_prouver; return `<li style="margin-bottom:4px"><span class="${e[2]}">${e[0]}</span> <strong>${escHtml(c.condition)}</strong> — <em>${e[1]}</em>${c.faits ? `<div style="font-size:12.5px;color:var(--sub);margin-left:16px">Faits : ${escHtml(c.faits)}</div>` : ''}${c.preuves ? `<div style="font-size:12.5px;color:var(--sub);margin-left:16px">Pièces : ${escHtml(c.preuves)}</div>` : ''}</li>`; }).join('')}</ul>` : ''}
+      ${(q.delais || []).length ? `<div class="qf-sec">Délais</div>${q.delais.map(frDeadlineHtml).join('')}` : ''}
+      ${q.juridiction ? `<div class="qf-sec">Juridiction</div><div style="font-size:13px">${escHtml(q.juridiction)}</div>` : ''}
+      ${(q.prealables || []).length ? `<div class="qf-sec">Préalables</div><ul class="qf-list">${q.prealables.map(x => `<li>${escHtml(x)}</li>`).join('')}</ul>` : ''}
+    </div>`).join('');
+  const questions = (data.questions || []).map((q, i) => `
+    <div class="qf-q">
+      <div><strong>${escHtml(q.question)}</strong>${q.pourquoi ? ` <span style="color:var(--sub)">— ${escHtml(q.pourquoi)}</span>` : ''}</div>
+      <div class="qf-choices">${(q.choix || []).map(c => `<label><input type="radio" name="qf-q-${i}" value="${escHtml(c)}">${escHtml(c)}</label>`).join('')}
+        <input type="text" class="qf-free" data-q="${i}" placeholder="Autre précision…" style="font-size:12.5px;padding:3px 8px;border:1px solid var(--border);border-radius:14px;min-width:160px">
+      </div>
+    </div>`).join('');
+  return `
+    <div class="baobab-fiche-wrapper">
+      <div class="baobab-fiche-header-band">
+        <span class="baobab-logo-text">BAOBAB</span>
+        <span class="baobab-fiche-tag">Qualification des faits</span>
+      </div>
+      ${fd && fd.date ? `<div style="margin:1rem 1rem 0;padding:10px 14px;border-left:3px solid var(--gold);background:rgba(191,140,30,0.08);border-radius:6px;font-size:13px">Faits du <strong>${escHtml(frLongDate(fd.date))}</strong> — ${fd.origin === 'saisie' ? 'date saisie' : 'date déduite du récit, <strong>à vérifier</strong>'} ; les textes sont vérifiés dans leur version applicable à cette date.</div>` : ''}
+      ${(data.faits_retenus || []).length ? `<div class="qf-card" style="margin-top:1rem"><div class="qf-title">Faits retenus</div><ul class="qf-list">${data.faits_retenus.map(f => `<li>${f.date ? '<strong>' + escHtml(frDate(f.date)) + '</strong> — ' : ''}${escHtml(f.fait)}</li>`).join('')}</ul></div>` : ''}
+      <div style="margin:1rem 1rem 8px;font-size:14px;font-weight:700">Qualifications possibles <span style="font-weight:400;color:var(--sub);font-size:12.5px">— cochez celles à approfondir</span></div>
+      ${cards}
+      ${questions ? `<div style="margin:1rem 1rem 8px;font-size:14px;font-weight:700">Faits à préciser <span style="font-weight:400;color:var(--sub);font-size:12.5px">— vos réponses affineront l’analyse</span></div>${questions}` : ''}
+      ${(data.vigilance || []).length ? `<div class="qf-card" style="border-left:3px solid var(--clay)"><div class="qf-title">Points de vigilance</div><ul class="qf-list">${data.vigilance.map(x => `<li>${escHtml(x)}</li>`).join('')}</ul></div>` : ''}
+      <div style="margin:0 1rem 1rem;display:flex;gap:12px;align-items:center;flex-wrap:wrap">
+        <button class="btn btn-primary" onclick="analyserPistes()">Analyser les pistes retenues →</button>
+        <span style="font-size:12px;color:var(--sub)">Analyse complète avec textes et jurisprudence vérifiés ; incluse dans cette qualification (aucune analyse décomptée en plus dans l’heure).</span>
+      </div>
+    </div>`;
+}
+
+async function qualifierFaits() {
+  const facts = document.getElementById('legal_question').value.trim();
+  if (facts.length < 20) { alert('Racontez les faits en quelques phrases, en langage courant.'); return; }
+  const btn = document.getElementById('qualify-btn');
+  const result = document.getElementById('legal-result');
+  btn.disabled = true; btn.textContent = 'Qualification…';
+  result.classList.remove('hidden');
+  result.innerHTML = `<div class="empty-state"><span class="spinner" style="width:24px;height:24px;border-width:3px"></span><div class="empty-text" style="margin-top:1rem">Baobab cherche les qualifications possibles et vérifie leurs fondements sur Légifrance et Judilibre…</div></div>`;
+  try {
+    const r = await fetch('/api/v1/legal-fr/qualify', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-User-Token': state.token || '' },
+      body: JSON.stringify({ facts, facts_date: document.getElementById('question_facts_date')?.value || undefined }),
+    });
+    const data = await r.json().catch(() => ({}));
+    if (!r.ok) {
+      const d = data.detail;
+      throw new Error(typeof d === 'string' ? d : d?.message || `Erreur ${r.status}`);
+    }
+    window.__qualification = { facts, data };
+    result.innerHTML = renderQualification(data);
+  } catch (err) {
+    result.innerHTML = `<div style="padding:14px 16px;background:rgba(220,60,60,0.07);border:1px solid rgba(220,60,60,0.2);border-radius:8px;font-size:13px;color:var(--red)">Erreur : ${escHtml(err.message || String(err))}</div>`;
+  } finally {
+    btn.disabled = false; btn.textContent = 'Qualifier les faits';
+    result.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+}
+
+function analyserPistes() {
+  const qf = window.__qualification;
+  if (!qf) return;
+  const quals = qf.data.qualifications || [];
+  const picked = [...document.querySelectorAll('.qf-pick:checked')].map(c => quals[+c.value]).filter(Boolean);
+  if (!picked.length) { alert('Cochez au moins une qualification à approfondir.'); return; }
+  const answers = (qf.data.questions || []).map((q, i) => {
+    const choice = document.querySelector(`input[name="qf-q-${i}"]:checked`)?.value || '';
+    const free = document.querySelector(`.qf-free[data-q="${i}"]`)?.value.trim() || '';
+    const answer = [choice, free].filter(Boolean).join(' — ');
+    return answer ? `- ${q.question} → ${answer}` : '';
+  }).filter(Boolean);
+  const question = [
+    `Faits : ${qf.facts}`,
+    `Qualifications à analyser : ${picked.map(q => q.titre + ((q.fondements || []).length ? ' (' + q.fondements.map(f => f.label).join(' ; ') + ')' : '')).join(' / ')}.`,
+    answers.length ? `Précisions apportées par l’avocat :\n${answers.join('\n')}` : '',
+    'Pour chaque qualification retenue : conditions et leur preuve au vu des faits, délais et prescription, juridiction compétente, chances de succès et stratégie conseillée.',
+  ].filter(Boolean).join('\n');
+  analyserQuestion({ question, fromQualification: true });
+}
+
+function analyserQuestion(opts = {}) {
+  const texte = (opts.question || document.getElementById('legal_question').value).trim();
   const domaine = document.getElementById('question_domain').value;
   if (!texte) { alert('Veuillez saisir une question ou coller un texte juridique.'); return; }
 
@@ -8033,9 +8179,10 @@ function analyserQuestion() {
       question: texte,
       corpus: domaine === 'cima' ? 'cima' : domaine === 'ohada' ? 'ohada' : domaine === 'ci' ? 'ci' : 'all',
       // Droit français : choisi dans la liste, ou espace d'un cabinet établi en France
-      country_code: (domaine.startsWith('fr_') || (!domaine && (state.workspace?.territory || '').toUpperCase() === 'FR')) ? 'FR' : undefined,
+      country_code: (opts.fromQualification || domaine.startsWith('fr_') || (!domaine && (state.workspace?.territory || '').toUpperCase() === 'FR')) ? 'FR' : undefined,
       // Droit français : versions des articles applicables à la date des faits (facultatif)
       facts_date: document.getElementById('question_facts_date')?.value || undefined,
+      from_qualification: opts.fromQualification ? true : undefined,
     })
   })
   .then(async r => {
@@ -8157,6 +8304,7 @@ function analyserQuestion() {
           </div>
           ${factsBanner}
           ${ficheHtml}
+          ${frVigilanceHtml(data.fiche.vigilance)}
           ${unverifiedBox}
           ${sourcesSection}
           ${quotaBadge}

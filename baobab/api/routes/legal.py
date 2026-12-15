@@ -271,6 +271,7 @@ class AnalyzeRequest(BaseModel):
     jurisdiction_code: str | None = None
     as_of: str | None = None
     facts_date: str | None = None  # date des faits (AAAA-MM-JJ) : droit français applicable à cette date
+    from_qualification: bool = False  # analyse des pistes retenues après « Qualifier les faits »
     context_docs: int = 5          # nombre de docs à récupérer pour le contexte
 
 
@@ -762,9 +763,9 @@ async def analyze_question(
         key=f"legal-analyze:{client_ip(http_request)}", limit=30, window_seconds=3600
     )
 
-    from baobab.api.routes.accounts import check_and_increment_analyses_quota
+    from baobab.api.routes.accounts import analysis_quota
 
-    quota_info = await check_and_increment_analyses_quota(x_user_token)
+    quota_info = await analysis_quota(x_user_token, req.from_qualification)
 
     # Étape 1 : récupérer le contexte documentaire
     search_req = SearchRequest(
@@ -913,6 +914,11 @@ async def analyze_question(
                 {"ref": f"{a['document_ref']}, art. {a['provision_number']}"} for a in articles
             ] + docs,
         )
+
+    if isinstance(fiche, dict) and official_sources:
+        from baobab.core.french_law import normalize_vigilance
+
+        fiche["vigilance"] = normalize_vigilance(fiche.get("vigilance"))
 
     return {
         "question": req.question,
