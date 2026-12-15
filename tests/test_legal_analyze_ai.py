@@ -188,3 +188,75 @@ def test_french_analysis_flags_citations_missing_from_sources(monkeypatch):
     assert "revirement" in prompt
     # champ « vigilance » rappelé juste avant le format attendu (2026-12-15)
     assert prompt.index("OBLIGATOIRE : le JSON comporte en plus le champ « vigilance »") < prompt.index("Retourne le JSON complété :")
+
+
+def _install_fake_streaming_anthropic(monkeypatch, captured, chunks, fallback_after=None):
+    """Flux d'événements de l'API : texte par morceaux, bloc de repli éventuel, fin de message."""
+    ns = types.SimpleNamespace
+
+    class _Messages:
+        async def create(self, **kwargs):
+            captured.update(kwargs)
+
+            async def events():
+                for i, chunk in enumerate(chunks):
+                    if fallback_after is not None and i == fallback_after:
+                        yield ns(type="content_block_start", content_block=ns(type="fallback"))
+                    yield ns(type="content_block_delta", delta=ns(type="text_delta", text=chunk))
+                yield ns(type="message_delta", delta=ns(stop_reason="end_turn"), usage=ns(output_tokens=42))
+
+            return events()
+
+    class _FakeAsyncAnthropic:
+        def __init__(self, api_key=None):
+            self.beta = types.SimpleNamespace(messages=_Messages())
+
+    monkeypatch.setitem(sys.modules, "anthropic", types.SimpleNamespace(AsyncAnthropic=_FakeAsyncAnthropic))
+
+
+def _stream_events(question):
+    import json as _json
+
+    response = client.post(
+        "/api/v1/legal/analyze/stream", json={"question": question}, headers={"X-User-Token": "usr_test"},
+    )
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("application/x-ndjson")
+    return [_json.loads(line) for line in response.text.splitlines() if line.strip()]
+
+
+def test_streamed_analysis_sends_steps_text_then_the_same_result(monkeypatch):
+    captured = {}
+    _bypass_guards(monkeypatch)
+    _install_fake_streaming_anthropic(monkeypatch, captured, ['{"type": "analyse", ', '"titre": "AGO de la SARL"}'])
+    events = _stream_events("Délai de l'AGO dans une SARL OHADA ?")
+    kinds = [e["event"] for e in events]
+    assert kinds[:2] == ["etape", "etape"] and kinds[-1] == "resultat"
+    assert events[1]["etape"] == "redaction"
+    assert "".join(e["t"] for e in events if e["event"] == "texte") == '{"type": "analyse", "titre": "AGO de la SARL"}'
+    result = events[-1]["data"]
+    assert result["fiche"]["titre"] == "AGO de la SARL"
+    assert result["timings"]["output_tokens"] == 42 and result["timings"]["total_ms"] >= 0
+    assert captured["stream"] is True
+
+
+def test_streamed_analysis_keeps_only_the_fallback_model_text(monkeypatch):
+    _bypass_guards(monkeypatch)
+    _install_fake_streaming_anthropic(
+        monkeypatch, {}, ['{"type": "analyse", "titre": "Début abandonné', '{"type": "analyse", "titre": "Repli"}'],
+        fallback_after=1,
+    )
+    events = _stream_events("Délai de l'AGO dans une SARL OHADA ?")
+    assert "reprise" in [e["event"] for e in events]
+    assert events[-1]["data"]["fiche"]["titre"] == "Repli"
+
+
+def test_streamed_analysis_reports_errors_as_an_event(monkeypatch):
+    _bypass_guards(monkeypatch)
+
+    async def _broken(req):
+        raise RuntimeError("base indisponible")
+
+    monkeypatch.setattr(legal, "_search_corpus_impl", _broken)
+    events = _stream_events("Délai de l'AGO dans une SARL OHADA ?")
+    assert events[-1]["event"] == "erreur"

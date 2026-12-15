@@ -8,11 +8,14 @@ POST /api/v1/legal/analyze  — analyse d'une question juridique (IA)
 """
 
 import json
+import logging
 import os
+import time
 import re as _re_cls
 from typing import Literal
 
 from fastapi import APIRouter, Header, HTTPException, Query, Request, Response
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
 from baobab.rate_limit import client_ip, enforce_rate_limit
@@ -27,6 +30,7 @@ from baobab.core.temporal import TEMPORAL_PROMPT_CONTRACT, normalize_temporal_fi
 from baobab.core.africa import OHADA_COUNTRY_CODES, africa_country_payload
 
 router = APIRouter(tags=["legal"])
+_LOG = logging.getLogger("baobab.legal")
 
 
 # ─── Query classifier ─────────────────────────────────────────────────────────
@@ -773,7 +777,49 @@ async def analyze_question(
 
     quota_info = await analysis_quota(x_user_token, req.from_qualification)
 
+    async for event in _analysis_events(req, quota_info, stream=False):
+        if event["event"] == "resultat":
+            return event["data"]
+
+
+@router.post("/legal/analyze/stream")
+async def analyze_question_stream(
+    req: AnalyzeRequest,
+    http_request: Request,
+    x_user_token: str = Header(...),
+):
+    """Même analyse que /legal/analyze, envoyée au fur et à mesure (une ligne JSON par événement) :
+    l'avocat voit les sources puis la rédaction sans attendre la fin."""
+    await enforce_rate_limit(
+        key=f"legal-analyze:{client_ip(http_request)}", limit=30, window_seconds=3600
+    )
+    from baobab.api.routes.accounts import analysis_quota
+
+    quota_info = await analysis_quota(x_user_token, req.from_qualification)
+
+    async def lines():
+        try:
+            async for event in _analysis_events(req, quota_info, stream=True):
+                yield json.dumps(event, ensure_ascii=False, default=str) + "\n"
+        except HTTPException as exc:
+            yield json.dumps({"event": "erreur", "status": exc.status_code, "detail": exc.detail}, ensure_ascii=False) + "\n"
+        except Exception as exc:  # le flux est commencé : l'erreur passe par un événement
+            _LOG.exception("analyse en flux interrompue")
+            yield json.dumps({"event": "erreur", "status": 500, "detail": exc.__class__.__name__}) + "\n"
+
+    return StreamingResponse(
+        lines(),
+        media_type="application/x-ndjson",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
+
+
+async def _analysis_events(req: AnalyzeRequest, quota_info: dict, stream: bool):
+    """Étapes de l'analyse sous forme d'événements : étape en cours, sources, texte rédigé
+    (en flux seulement) puis résultat complet, identique à la réponse de /legal/analyze."""
     # Étape 1 : récupérer le contexte documentaire
+    started = time.monotonic()
+    yield {"event": "etape", "etape": "recherche"}
     search_req = SearchRequest(
         query=req.question,
         corpus=req.corpus,
@@ -878,6 +924,12 @@ async def analyze_question(
     # Étape 2 : appel Claude (optionnel — dégradé si clé absente)
     analysis = None
     ai_available = bool(api_key)
+    sources_ms = round((time.monotonic() - started) * 1000)
+    output_tokens = None
+    yield {
+        "event": "etape", "etape": "redaction", "official_sources": official_sources,
+        "facts_date": facts, "n_docs": len(docs) + len(articles), "ai_available": ai_available,
+    }
 
     query_type = _classify_query(req.question)
 
@@ -894,7 +946,7 @@ async def analyze_question(
                 prompt = prompt.replace("Retourne le JSON complété :", VIGILANCE_REMINDER + "Retourne le JSON complété :")
             # Appel asynchrone : ne bloque plus le serveur pendant la génération.
             # Repli automatique côté API si le modèle décline la demande.
-            message = await client.beta.messages.create(
+            params = dict(
                 model=ANALYSIS_MODEL,
                 max_tokens=16000,
                 output_config={"effort": "medium"},
@@ -902,12 +954,34 @@ async def analyze_question(
                 fallbacks="default",
                 messages=[{"role": "user", "content": prompt}],
             )
-            if message.stop_reason == "refusal":
-                analysis = "Erreur IA : la demande n'a pas pu être traitée."
-            else:
-                analysis = "".join(
-                    block.text for block in message.content if block.type == "text"
+            if stream:
+                # Texte envoyé au fur et à mesure ; un modèle de repli reprend la rédaction depuis le début.
+                parts: list[str] = []
+                stop_reason = None
+                events = await client.beta.messages.create(**params, stream=True)
+                async for event in events:
+                    if event.type == "content_block_delta" and getattr(event.delta, "type", "") == "text_delta":
+                        parts.append(event.delta.text)
+                        yield {"event": "texte", "t": event.delta.text}
+                    elif event.type == "content_block_start" and getattr(event.content_block, "type", "") == "fallback":
+                        parts = []
+                        yield {"event": "reprise"}
+                    elif event.type == "message_delta":
+                        stop_reason = getattr(event.delta, "stop_reason", None) or stop_reason
+                        output_tokens = getattr(getattr(event, "usage", None), "output_tokens", None)
+                analysis = (
+                    "Erreur IA : la demande n'a pas pu être traitée." if stop_reason == "refusal" else "".join(parts)
                 )
+            else:
+                message = await client.beta.messages.create(**params)
+                output_tokens = getattr(getattr(message, "usage", None), "output_tokens", None)
+                if message.stop_reason == "refusal":
+                    analysis = "Erreur IA : la demande n'a pas pu être traitée."
+                else:
+                    # seul le texte du dernier modèle (après un éventuel bloc de repli) compte
+                    blocks = list(message.content)
+                    cut = max((i for i, b in enumerate(blocks) if b.type == "fallback"), default=-1)
+                    analysis = "".join(block.text for block in blocks[cut + 1:] if block.type == "text")
         except Exception as exc:
             analysis = f"Erreur IA : {exc.__class__.__name__}"
 
@@ -929,7 +1003,15 @@ async def analyze_question(
 
         fiche["vigilance"] = normalize_vigilance(fiche.get("vigilance"))
 
-    return {
+    timings = {
+        "sources_ms": sources_ms,
+        "redaction_ms": round((time.monotonic() - started) * 1000) - sources_ms,
+        "total_ms": round((time.monotonic() - started) * 1000),
+        "caracteres": len(analysis or ""),
+        "output_tokens": output_tokens,
+    }
+    _LOG.info("analyse %s", json.dumps({"francais": french, "flux": stream, **timings}))
+    yield {"event": "resultat", "data": {
         "question": req.question,
         "corpus": req.corpus,
         "response_type": query_type,
@@ -944,7 +1026,8 @@ async def analyze_question(
         "fiche": fiche,
         "ai_available": ai_available,
         "quota": quota_info,
-    }
+        "timings": timings,
+    }}
 
 
 @router.get("/legal/africa/coverage")

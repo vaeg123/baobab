@@ -2741,7 +2741,16 @@
     .trajectory-action { padding: 9px 11px; border: 1px solid var(--border); border-radius: 7px; font-size: 12px; line-height: 1.45; background: var(--card); }
     .trajectory-limit { border-top: 1px solid var(--border); padding: 10px 16px; color: var(--sub); font-size: 10px; line-height: 1.5; }
     @media (max-width: 760px) { .trajectory-grid { grid-template-columns: 1fr; } .trajectory-col { border-right: 0; border-bottom: 1px solid var(--border); min-height: 0; } }
-  </style>
+    .fr-live { padding: 1rem 1.1rem; border: 1px solid var(--border); border-radius: 10px; background: var(--card); }
+  .fr-live-step { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--sub); }
+  .fr-live-time { margin-left: auto; font-variant-numeric: tabular-nums; }
+  .fr-live-title { margin-top: .9rem; font-size: 16px; font-weight: 700; color: var(--fg); }
+  .fr-live-field { margin-top: .8rem; font-size: 13.5px; line-height: 1.7; color: var(--fg); }
+  .fr-live-label { font-size: 11px; font-weight: 700; letter-spacing: .04em; color: var(--gold); margin-bottom: 2px; }
+  .fr-live-sources { margin-top: .9rem; font-size: 12.5px; color: var(--sub); }
+  .fr-live-sources summary { cursor: pointer; }
+  .fr-live-sources ul { margin: .4rem 0 0 1.1rem; padding: 0; line-height: 1.6; }
+</style>
 <style>
   .fr-reader-text { font-family: Georgia, 'Times New Roman', serif; font-size: 15.5px; line-height: 1.8; color: var(--text);
     white-space: pre-wrap; max-width: 82ch; margin: 0; }
@@ -8173,7 +8182,9 @@ function analyserQuestion(opts = {}) {
   const analyzeHeaders = { 'Content-Type': 'application/json' };
   if (state.token) analyzeHeaders['X-User-Token'] = state.token;
 
-  fetch('/api/v1/legal/analyze', {
+  // Analyse envoyée au fur et à mesure : étapes, sources, puis texte rédigé (lot C)
+  const progress = frAnalysisProgress(result);
+  fetch('/api/v1/legal/analyze/stream', {
     method: 'POST',
     headers: analyzeHeaders,
     body: JSON.stringify({
@@ -8216,7 +8227,8 @@ function analyserQuestion(opts = {}) {
       }
       throw new Error(err.detail || `Erreur ${r.status}`);
     }
-    const data = await r.json();
+    const data = await frReadAnalysisStream(r, progress);
+    progress.stop();
 
     // Sources
     const docs = (data.context_docs || []).map(d => `
@@ -8334,15 +8346,100 @@ function analyserQuestion(opts = {}) {
     }
   })
   .catch(err => {
+    progress.stop();
     result.innerHTML = `
       <div style="padding:14px 16px;background:rgba(220,60,60,0.07);border:1px solid rgba(220,60,60,0.2);border-radius:8px;font-size:13px;color:var(--red)">
         Erreur : ${escHtml(err.message || String(err))}
       </div>`;
   })
   .finally(() => {
+    progress.stop();
     btn.disabled = false; btn.textContent = 'Analyser ma question →';
     result.scrollIntoView({ behavior: 'smooth', block: 'start' });
   });
+}
+
+// ── Analyse progressive (lot C) ─────────────────────────────────────────────
+// Lit le flux NDJSON de /legal/analyze/stream ; renvoie le résultat final, identique à /legal/analyze.
+async function frReadAnalysisStream(response, progress) {
+  if (!response.body || !response.body.getReader) return response.json();
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '', data = null;
+  const handle = line => {
+    if (!line.trim()) return;
+    const ev = JSON.parse(line);
+    if (ev.event === 'resultat') data = ev.data;
+    else if (ev.event === 'erreur') throw new Error(typeof ev.detail === 'string' ? ev.detail : (ev.detail?.message || `Erreur ${ev.status}`));
+    else progress.update(ev);
+  };
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    let nl;
+    while ((nl = buffer.indexOf('\n')) >= 0) { handle(buffer.slice(0, nl)); buffer = buffer.slice(nl + 1); }
+  }
+  handle(buffer + decoder.decode());
+  if (!data) throw new Error('Analyse interrompue avant la fin : relancez-la.');
+  return data;
+}
+
+// Champs de la fiche affichés pendant la rédaction, dans l'ordre où le modèle les écrit.
+const FR_LIVE_FIELDS = [
+  ['titre', null], ['reponse_directe', 'Réponse'], ['principe', 'Principe'], ['introduction', 'Introduction'],
+  ['developpement', 'Développement'], ['corps', 'Développement'], ['conclusion', 'Conclusion'],
+];
+
+// Texte JSON incomplet → valeurs des champs connus, même inachevées.
+function frLiveFields(raw) {
+  const out = {};
+  for (const [key] of FR_LIVE_FIELDS) {
+    const m = raw.match(new RegExp('"' + key + '"\\s*:\\s*"((?:[^"\\\\]|\\\\.)*)(")?'));
+    if (!m) continue;
+    let body = m[1].replace(/\\(u[0-9a-fA-F]{0,3})?$/, '');
+    try { out[key] = JSON.parse('"' + body + '"'); } catch (e) { out[key] = body.replace(/\\n/g, '\n'); }
+  }
+  return out;
+}
+
+function frAnalysisProgress(container) {
+  const t0 = Date.now();
+  let step = 'recherche', sources = [], raw = '', scheduled = false, stopped = false;
+  const box = document.createElement('div');
+  box.className = 'fr-live';
+  container.innerHTML = '';
+  container.appendChild(box);
+  const render = () => {
+    scheduled = false;
+    if (stopped) return;
+    const secs = Math.round((Date.now() - t0) / 1000);
+    const label = step === 'recherche'
+      ? 'Recherche des textes et de la jurisprudence applicables…'
+      : (sources.length ? `${sources.length} source(s) officielle(s) réunie(s) — rédaction de l’analyse…` : 'Rédaction de l’analyse…');
+    const fields = frLiveFields(raw);
+    const text = FR_LIVE_FIELDS.filter(([k]) => k !== 'titre' && fields[k]).map(([k, lab]) =>
+      `<div class="fr-live-field"><div class="fr-live-label">${lab}</div>${mdToHtml(fields[k])}</div>`).join('');
+    box.innerHTML = `
+      <div class="fr-live-step"><span class="spinner" style="width:14px;height:14px;border-width:2px"></span>
+        <span>${label}</span><span class="fr-live-time">${secs} s</span></div>
+      ${fields.titre ? `<div class="fr-live-title">${escHtml(fields.titre)}</div>` : ''}
+      ${text}
+      ${sources.length ? `<details class="fr-live-sources"${text ? '' : ' open'}><summary>Sources réunies (${sources.length})</summary>
+        <ul>${sources.map(s => `<li><a href="${escHtml(s.url || '#')}" target="_blank" rel="noopener">${escHtml(s.ref || '')}</a></li>`).join('')}</ul></details>` : ''}`;
+  };
+  const schedule = () => { if (!scheduled) { scheduled = true; requestAnimationFrame(render); } };
+  const timer = setInterval(schedule, 1000);
+  render();
+  return {
+    update(ev) {
+      if (ev.event === 'etape') { step = ev.etape; if (ev.official_sources) sources = ev.official_sources; }
+      else if (ev.event === 'texte') raw += ev.t;
+      else if (ev.event === 'reprise') raw = '';
+      schedule();
+    },
+    stop() { stopped = true; clearInterval(timer); },
+  };
 }
 
 function mdToHtml(text) {
