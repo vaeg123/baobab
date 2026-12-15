@@ -4934,7 +4934,7 @@
               📜 Textes
             </button>
           </div>
-          <input id="fr-query" placeholder="Rechercher une notion, une décision, un article…"
+          <input id="fr-query" placeholder="Une notion, un article (L1234-9, 8 CPP), une loi (loi 2023-1196), un pourvoi (22-21.058), un n° d’affaire (18/19578)…"
             style="flex:1;min-width:220px;padding:10px 14px;background:var(--card);border:1px solid var(--border);border-radius:8px;color:var(--text);font-size:13px;outline:none;"
             onkeydown="if(event.key==='Enter')frSearch()" />
           <select id="fr-type" style="width:auto;flex:0 1 380px;min-width:200px;padding:10px 12px;background:var(--card);border:1px solid var(--border);border-radius:8px;color:var(--sub);font-size:13px;"></select>
@@ -9894,10 +9894,8 @@ async function frSearch(resetPage = true) {
   document.getElementById('fr-reader').style.display = 'none';
   box.style.display = 'flex';
 
-  if (frState.source === 'legifrance' && resetPage) {
-    const ref = frArticleFromQuery(query);
-    if (ref) { box.innerHTML = ''; document.getElementById('fr-pagination').style.display = 'none'; return frOpenArticle(ref.code, ref.num); }
-  }
+  // Référence précise (article, loi, pourvoi, n° d'affaire, Conseil d'État) : ouverte directement.
+  if (resetPage && await frOpenReference(query)) return;
 
   box.innerHTML = '<div style="color:var(--sub);font-size:13px;padding:16px 0">Recherche en cours…</div>';
   try {
@@ -9924,6 +9922,36 @@ async function frSearch(resetPage = true) {
   }
 }
 
+async function frOpenReference(query) {
+  const box = document.getElementById('fr-results');
+  const pg = document.getElementById('fr-pagination');
+  let ref;
+  try {
+    const r = await fetch(`/api/v1/legal-fr/resolve?q=${encodeURIComponent(query)}`, { headers: { 'X-User-Token': state.token || '' } });
+    if (!r.ok) return false;
+    ref = await r.json();
+  } catch (e) { return false; }
+  if (!ref || !ref.kind) return false;
+  box.innerHTML = ''; pg.style.display = 'none';
+  if (ref.kind === 'article') { frOpenArticle(ref.code, ref.num); return true; }
+  if (ref.kind === 'text') { frOpenText(ref.id); return true; }
+  if (ref.kind === 'decisions') {
+    const results = ref.results || [];
+    if (results.length === 1) {
+      const one = results[0];
+      if (one.kind === 'decision') { frOpenDecision(one.id, 'judilibre'); return true; }
+      if (one.id) { frOpenDecision(one.id, 'legifrance'); return true; }
+    }
+    if (!results.length) {
+      box.innerHTML = `<div style="color:var(--sub);font-size:13px;padding:16px 0">Aucune décision publiée ne porte le numéro ${escHtml(ref.number)}. Vérifiez le numéro ou cherchez par mots.</div>`;
+      return true;
+    }
+    frRenderResults({ results, total: results.length, note: `Décisions portant le numéro ${ref.number}` });
+    return true;
+  }
+  return false;
+}
+
 function frPage(dir) {
   frState.page = Math.max(0, frState.page + dir);
   frSearch(false);
@@ -9938,7 +9966,7 @@ function frStatusBadge(status) {
 
 function frDecisionCard(d) {
   const tags = [
-    d.solution ? `<span style="font-size:11px;color:var(--sub)">${escHtml(d.solution)}</span>` : '',
+    frSolutionLabel(d.solution) ? `<span style="font-size:11px;color:var(--sub)">${escHtml(frSolutionLabel(d.solution))}</span>` : '',
     d.published ? '<span style="font-size:11px;color:var(--gold);font-weight:600">Publié au Bulletin</span>' : '',
   ].filter(Boolean).join(' · ');
   return `
@@ -9968,7 +9996,11 @@ function frRenderResults(data) {
     return;
   }
 
-  box.innerHTML = items.map(item => {
+  const notes = [
+    data.note ? `<div style="font-size:12.5px;color:var(--sub);padding:2px 0">${escHtml(data.note)}</div>` : '',
+    data.widened ? '<div style="font-size:12.5px;padding:8px 12px;border-left:3px solid var(--gold);background:rgba(191,140,30,0.08);border-radius:6px">Aucune décision ne contient tous ces mots : voici celles qui en contiennent au moins un. Mettez une expression entre guillemets pour une recherche exacte.</div>' : '',
+  ].join('');
+  box.innerHTML = notes + items.map(item => {
     if (item.kind === 'decision') return frDecisionCard(item);
     if (item.kind === 'jurisprudence') return frDecisionCard({ ...item, source: 'legifrance', ref: item.title, linkLabel: 'Légifrance ↗', text: [item.date ? frDate(String(item.date).slice(0, 10)) : '', item.text].filter(Boolean).join(' — ') });
     const canOpen = item.kind === 'article' && item.code && item.num;

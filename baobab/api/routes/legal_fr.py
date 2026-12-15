@@ -46,6 +46,7 @@ from baobab.core.french_law import (
     legifrance_search_body,
     normalize_suggested_refs,
     normalize_article_num,
+    parse_reference,
     pick_text_result,
 )
 from baobab.core.french_decisions import cites, followup_queries, same_case, judilibre_sheet, legifrance_decision_sheet
@@ -751,7 +752,7 @@ async def unified_search(req: UnifiedSearchRequest, x_user_token: str | None = H
         if req.location and not _LOCATION_CODE.match(req.location):
             raise HTTPException(422, "Siège de juridiction invalide.")
         by_date = req.sort == "date"
-        payload = await _piste_get(JUDILIBRE_BASE, "/search", {
+        params = {
             "query": query,
             "page": page,
             "page_size": page_size,
@@ -762,12 +763,22 @@ async def unified_search(req: UnifiedSearchRequest, x_user_token: str | None = H
             "location": req.location if len(jurisdictions) == 1 and jurisdictions[0] != "cc" else None,
             "date_start": req.date_start,
             "date_end": req.date_end,
-        })
+        }
+        # Plusieurs mots sans guillemets : toutes les décisions doivent les contenir tous ;
+        # à défaut de résultat, l'un des mots (signalé à l'avocat par « widened »).
+        widened = False
+        if len(query.split()) > 1 and '"' not in query:
+            payload = await _piste_get(JUDILIBRE_BASE, "/search", {**params, "operator": "and"})
+            if not payload.get("results") and page == 0:
+                payload = await _piste_get(JUDILIBRE_BASE, "/search", params)
+                widened = bool(payload.get("results"))
+        else:
+            payload = await _piste_get(JUDILIBRE_BASE, "/search", params)
         names = _location_names(_JURISDICTIONS_CACHE["data"])
         results = [d for d in (decision_source(item, names) for item in payload.get("results") or []) if d]
         for result in results:
             result.update(kind="decision", title=result["ref"])
-        return {"source": "judilibre", "jurisdiction": jurisdictions,
+        return {"source": "judilibre", "jurisdiction": jurisdictions, "widened": widened,
                 "total": payload.get("total") or len(results), "page": page, "results": results}
 
     scope = req.scope if req.scope in LEGIFRANCE_SCOPES else "codes"
@@ -801,6 +812,42 @@ async def _citing_decisions(code: str, num: str) -> tuple[list[dict], int | None
     return decisions, citing.get("total") or len(decisions)
 
 
+@router.get("/legal-fr/resolve")
+async def resolve_reference(q: str = Query(...), x_user_token: str | None = Header(default=None)):
+    """Référence précise tapée dans la recherche (article, loi, pourvoi, numéro d'affaire,
+    décision du Conseil d'État) : ce qu'il faut ouvrir directement ; {"kind": null} sinon."""
+    await require_workspace_service(x_user_token, "legal_fr")
+    ref = parse_reference(q)
+    if not ref:
+        return {"kind": None}
+    if ref["kind"] == "article":
+        return ref
+    if ref["kind"] == "text":
+        identity = await _text_identity(ref["nature"], ref["numero"])
+        if not identity:
+            return {"kind": None}
+        return {"kind": "text", "id": identity[0], "title": identity[1], "num": ref.get("num")}
+    if ref["kind"] in {"pourvoi", "rg"}:
+        number = ref["number"]
+        jurisdictions = ["cc"] if ref["kind"] == "pourvoi" else [j for j in JUDILIBRE_JURISDICTIONS if j != "cc"]
+        payload = await _piste_get(JUDILIBRE_BASE, "/search", {
+            "query": f'"{number}"', "jurisdiction": jurisdictions, "sort": "date", "order": "asc", "page_size": 20,
+        })
+        names = _location_names(_JURISDICTIONS_CACHE["data"])
+        exact = [item for item in payload.get("results") or []
+                 if number == item.get("number") or number in (item.get("numbers") or [])]
+        results = [d for d in (decision_source(item, names) for item in exact) if d]
+        for result in results:
+            result.update(kind="decision", title=result["ref"])
+        return {"kind": "decisions", "source": "judilibre", "number": number, "results": results}
+    # Conseil d'État : numéro de requête
+    as_of_ms = int(time.time() // 86400 * 86400 * 1000)
+    payload = await _piste_post(LEGIFRANCE_BASE, "/search",
+                                legifrance_search_body(ref["number"], "cetat", 0, 10, "TOUS_LES_MOTS_DANS_UN_CHAMP", as_of_ms))
+    results = [r for r in legifrance_results(payload) if ref["number"] in (r.get("title") or "")]
+    return {"kind": "decisions", "source": "legifrance", "number": ref["number"], "results": results}
+
+
 @router.get("/legal-fr/article")
 async def french_article(
     code: str = Query(...),
@@ -813,8 +860,8 @@ async def french_article(
     await require_workspace_service(x_user_token, "legal_fr")
     if code not in FRENCH_CODES:
         raise HTTPException(422, "Code inconnu.")
-    num = re.sub(r"[\s.]", "", num).upper()
-    if not re.fullmatch(r"[LRD]?\d{1,4}(?:-\d+){0,3}", num):
+    num = normalize_article_num(num)
+    if not num:
         raise HTTPException(422, "Numéro d'article invalide.")
     as_of = None
     if date:
@@ -831,12 +878,18 @@ async def french_article(
             raise HTTPException(404, "Aucune version de cet article n'était en vigueur à cette date.")
         sheet["decisions"], sheet["decisions_total"] = await _citing_decisions(code, num)
         return sheet
-    if as_of:
-        raise HTTPException(404, "Version à une date disponible seulement pour les codes importés.")
-
     payload = await _piste_post(
         LEGIFRANCE_BASE, "/consult/getArticleWithIdAndNum", {"id": FRENCH_CODES[code]["id"], "num": num}
     )
+    if not (payload or {}).get("article"):
+        payload = await _code_article_by_search(code, num)
+    if as_of and article_source(code, payload):
+        # version à une date lue dans l'historique Légifrance de l'article
+        version_id = version_id_at(payload.get("article") or {}, as_of.isoformat())
+        if not version_id:
+            raise HTTPException(404, "Aucune version de cet article n'était en vigueur à cette date.")
+        if version_id != payload["article"].get("id"):
+            payload = await _piste_post(LEGIFRANCE_BASE, "/consult/getArticle", {"id": version_id})
     source = article_source(code, payload)
     if not source:
         raise HTTPException(404, "Article introuvable sur Légifrance.")

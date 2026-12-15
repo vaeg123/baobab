@@ -152,7 +152,24 @@ JUDILIBRE_LOCATION_CONTEXTS = ("ca", "tj", "tcom", "cph")
 _CHAMBERS = {
     "soc": "soc.", "civ1": "1re civ.", "civ2": "2e civ.", "civ3": "3e civ.",
     "comm": "com.", "cr": "crim.", "mi": "ch. mixte", "pl": "ass. plén.",
+    "creun": "ch. réunies", "ordo": "ordonnance", "allciv": "civ.",
 }
+
+# Solutions Judilibre en clair ; « other » n'apporte rien et n'est pas affiché.
+_SOLUTIONS = {
+    "rejet": "rejet", "cassation": "cassation", "annulation": "annulation", "irrecevabilite": "irrecevabilité",
+    "nonlieu": "non-lieu à statuer", "desistement": "désistement", "qpcother": "QPC",
+    "qpc_renvoi": "QPC (renvoi)", "qpc_nonlieu": "QPC (non-lieu à renvoi)", "avis": "avis",
+    "cassation_partielle": "cassation partielle", "irrecevabilite_partielle": "irrecevabilité partielle",
+    "other": None, "autre": None,
+}
+
+
+def solution_label(value: str | None) -> str | None:
+    if not value:
+        return None
+    key = str(value).strip().lower()
+    return _SOLUTIONS[key] if key in _SOLUTIONS else value
 
 
 def is_french_question(question: str, country_code: str | None = None,
@@ -348,7 +365,7 @@ def decision_source(item: dict, locations: dict[str, str] | None = None) -> dict
         "id": item["id"],
         "ref": ref,
         "date": date,
-        "solution": item.get("solution"),
+        "solution": solution_label(item.get("solution")),
         "ecli": item.get("ecli"),
         "published": bool(set(item.get("publication") or []) & {"b", "r", "l"}),
         "jurisdiction": code,
@@ -742,3 +759,46 @@ def unverified_citations(answer, sources: list[dict]) -> list[str]:
         if number not in corpus:
             flag(f"CE n° {number}")
     return flagged[:20]
+
+
+# ─── Références tapées dans la recherche ───────────────────────────────────────
+
+_REF_POURVOI = re.compile(r"\b(\d{2}-\d{2}\.\d{3})\b")
+_REF_RG = re.compile(r"\b(\d{2}/\d{5})\b")
+_REF_CE = re.compile(r"^(?:CE|conseil\s+d['’]\s?[ée]tat)\b[\s,.]*(?:n[°o]\s*)?(\d{5,6})$", re.I)
+_REF_TEXT = re.compile(r"^(loi|ordonnance|d[ée]cret)(?:\s+organique)?\s*(?:n[°o]\s*)?(\d{2,4}-\d{1,5})\b", re.I)
+# « 1240 code civil », « 150-0 A CGI », « 8 CPP » (article sans le mot « article »)
+_REF_BARE_ARTICLE = re.compile(
+    r"^((?:[LRD]\.?\s?)?\d{1,4}(?:-\d+)*(?-i:\s[A-Z]{1,2}\b)?)\s+(?:du\s+|de\s+la\s+|de\s+l['’]\s*)?((?:code|livre)\b.+|[A-Za-z]{3,6})$", re.I)
+
+
+def parse_reference(query: str) -> dict | None:
+    """Référence précise tapée dans la recherche : article de code, loi/ordonnance/décret,
+    numéro de pourvoi, numéro d'affaire (RG) ou numéro du Conseil d'État ; None sinon."""
+    text = re.sub(r"\s+", " ", (query or "").strip().strip("\"'«» "))
+    if not text or len(text) > 90:
+        return None
+    if _REF_CE.match(text):
+        return {"kind": "ce", "number": _REF_CE.match(text).group(1)}
+    texts = [r for r in extract_article_refs(text) if r.get("nature")]
+    if texts:
+        return {"kind": "text", **texts[0]}
+    match = _REF_TEXT.match(text)
+    if match:
+        return {"kind": "text", "nature": _TEXT_NATURES[_fold(match.group(1))], "numero": match.group(2)}
+    articles = [r for r in extract_article_refs(text) if r.get("code")]
+    if not articles:
+        bare = _REF_BARE_ARTICLE.match(re.sub(r"^art(?:icle|\.)?\s*", "", text, flags=re.I))
+        code = _code_from_text(bare.group(2)) if bare else None
+        num = normalize_article_num(bare.group(1)) if bare else ""
+        if code and num:
+            articles = [{"code": code, "num": num}]
+    if articles and len(text.split()) <= 8:
+        return {"kind": "article", **articles[0]}
+    match = _REF_POURVOI.search(text)
+    if match and len(text.split()) <= 6:
+        return {"kind": "pourvoi", "number": match.group(1)}
+    match = _REF_RG.search(text)
+    if match and len(text.split()) <= 6:
+        return {"kind": "rg", "number": match.group(1)}
+    return None
