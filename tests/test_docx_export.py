@@ -84,3 +84,23 @@ def test_export_route_requires_a_session(monkeypatch):
     assert r.headers["content-type"].startswith("application/vnd.openxmlformats-officedocument")
     assert 'filename="Baobab-' in r.headers["content-disposition"]
     _document_xml(r.content)
+
+
+def test_run_properties_follow_the_word_schema_order():
+    """Word refuse d'ouvrir un document dont les propriétés de texte sont dans le désordre (couleur avant taille)."""
+    import io
+    import re
+    import zipfile
+
+    from baobab.core.docx_export import DocxBuilder
+
+    doc = DocxBuilder()
+    doc.title("Titre")
+    doc.heading("Rubrique")
+    doc.paragraph("**gras** et note", italic=True, small=True)
+    archive = zipfile.ZipFile(io.BytesIO(doc.build("Titre")))
+    for part in ("word/document.xml", "word/styles.xml"):
+        for props in re.findall(r"<w:rPr>(.*?)</w:rPr>", archive.read(part).decode()):
+            tags = re.findall(r"<w:(\w+)", props)
+            if "color" in tags and "sz" in tags:
+                assert tags.index("color") < tags.index("sz"), (part, props)
