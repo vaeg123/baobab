@@ -6072,6 +6072,12 @@ function _renderPaymentBadge(workspace) {
   const planPrice = localizedPlanPrice(workspace.plan, workspace.territory);
   const amount = lastPayment?.amount ?? workspace.plan_details?.monthly_price ?? planPrice.amount;
   const currency = lastPayment?.currency || workspace.billing_currency || planPrice.currency;
+  // Prix affiché seulement pour un abonnement réellement souscrit et payé par le cabinet. Un espace ouvert
+  // par BAOBAB (console) ou par AvocAssist n'a pas été payé ici : afficher le tarif laisserait croire à une facture.
+  const granted = workspace.subscription_status === 'unlimited_grant';
+  const provided = !granted && !lastPayment && workspace.provisioned_by && workspace.provisioned_by !== 'self_service';
+  const priceLabel = granted ? 'Offert' : provided ? 'Accès ouvert' : formatBillingPrice(amount, currency);
+  const priceSub = granted ? 'par BAOBAB' : provided ? (workspace.provisioned_by === 'avocassist' ? 'via AvocAssist' : 'par BAOBAB') : 'par mois';
   const dateStr = workspace.subscription_expires_at
     ? `Expire le ${new Date(workspace.subscription_expires_at).toLocaleDateString('fr-FR', {day:'2-digit',month:'long',year:'numeric'})}`
     : 'Accès illimité';
@@ -6086,8 +6092,8 @@ function _renderPaymentBadge(workspace) {
       <div style="font-size:12px;color:var(--sub);margin-top:2px">${dateStr}</div>
     </div>
     <div style="text-align:right;flex-shrink:0">
-      <div style="font-size:16px;font-weight:700;color:var(--text)">${workspace.subscription_status === 'unlimited_grant' ? 'Offert' : formatBillingPrice(amount, currency)}</div>
-      <div style="font-size:10px;color:var(--sub);text-transform:uppercase;letter-spacing:0.5px">${workspace.subscription_status === 'unlimited_grant' ? 'par BAOBAB' : 'par mois'}</div>
+      <div style="font-size:16px;font-weight:700;color:var(--text)">${priceLabel}</div>
+      <div style="font-size:10px;color:var(--sub);text-transform:uppercase;letter-spacing:0.5px">${priceSub}</div>
     </div>
   `;
 
