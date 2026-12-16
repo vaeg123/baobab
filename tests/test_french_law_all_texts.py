@@ -333,11 +333,6 @@ def test_gather_logs_duration_of_each_source_read(monkeypatch, caplog):
     monkeypatch.setattr(legal_fr, "_fetch_article", fake_fetch)
     monkeypatch.setattr(legal_fr, "_search_decisions", fake_search)
     monkeypatch.setattr(legal_fr, "_local_decision_search", fake_search)
-
-    async def fake_count(keywords, chamber, durations):
-        return []
-
-    monkeypatch.setattr(legal_fr, "_local_match_count", fake_count)
     with caplog.at_level(logging.INFO, logger=legal_fr._LOG.name):
         asyncio.run(legal_fr.gather_french_sources("Vice caché ?", api_key="k", model="m"))
     logged = next(r.getMessage() for r in caplog.records if r.getMessage().startswith("sources "))

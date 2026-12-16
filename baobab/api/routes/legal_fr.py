@@ -612,30 +612,6 @@ async def _local_decision_search(keywords: str, chamber: str | list | None = Non
         keywords[:300], jurisdiction, chambers, limit)
 
 
-async def _local_match_count(keywords: str, chamber, durations: dict | None) -> list:
-    """Diagnostic (temporaire) : nombre d'arrêts de l'index local trouvés par les mots-clés, et
-    durée de cette seule recherche, sans le classement. Noté dans le journal « sources »."""
-    chambers = [chamber] if isinstance(chamber, str) else list(chamber or [])
-    started = time.monotonic()
-    try:
-        from baobab.api.routes.legal import _conn
-        conn = await _conn()
-        try:
-            count = await conn.fetchval(
-                """SELECT count(*) FROM legal_fr_decisions d,
-                        to_tsquery('simple', replace(plainto_tsquery('french', $1)::text, ' & ', ' | ')) AS q
-                   WHERE french_decision_tsv(d.titrage, d.sommaire) @@ q AND d.jurisdiction = 'cc'
-                     AND (cardinality($2::text[]) = 0 OR d.chamber = ANY($2::text[]))""",
-                keywords[:300], chambers)
-        finally:
-            await conn.close()
-    except Exception as exc:  # noqa: BLE001 - diagnostic seulement
-        count = exc.__class__.__name__
-    if durations is not None:
-        durations[f"index local, recherche seule ({count} arrets trouves)"] = round((time.monotonic() - started) * 1000)
-    return []
-
-
 async def _landmark_decision(number: str, raise_errors: bool = False) -> list[dict]:
     """Arrêt de la Cour de cassation retrouvé par son numéro de pourvoi : index local des arrêts
     publiés au Bulletin d'abord (titrage et sommaire officiels, sans appel à PISTE), Judilibre sinon.
@@ -702,8 +678,6 @@ async def _gather_decisions(keywords: str, chamber: str | None, courts: list[str
         plan.append((t("conseil constitutionnel", _constit_decisions(keywords)), 1, False))
     # index local des arrêts publiés au Bulletin : sans appel aux API PISTE
     plan.append((t("index local", _local_decision_search(keywords, chamber, 6)), 2, "loose"))
-    if durations is not None:
-        plan.append((_local_match_count(keywords, chamber, durations), 0, False))
     if "ca" in courts:
         plan.append((t("cours d'appel", _search_decisions(keywords, None, 4, operator="and", jurisdiction="ca")), 2, True))
     groups = await asyncio.gather(*[search for search, _, _ in plan], return_exceptions=True)
