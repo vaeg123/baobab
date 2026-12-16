@@ -20,6 +20,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import threading
 
 import asyncpg
 
@@ -53,7 +54,11 @@ async def _pool(dsn: str, options: dict) -> asyncpg.Pool:
             _POOLS[key] = pool
             _LOOPS[key] = loop
             # Trace de contrôle : un réservoir créé à chaque requête signalerait une boucle par requête.
-            _LOG.info("reservoir cree (%d actif(s))", len(_POOLS))
+            _LOG.info(
+                "reservoir cree (%d actif(s)) boucle=%x fil=%s options=%s boucles_vivantes=%d",
+                len(_POOLS), id(loop), threading.current_thread().name, sorted(options),
+                len({id(lp) for lp in _LOOPS.values() if not lp.is_closed()}),
+            )
     return pool
 
 
