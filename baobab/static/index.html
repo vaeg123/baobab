@@ -3316,13 +3316,7 @@
               </div>
             </div>
           </div>
-          <div class="ask-examples">
-            <span>Exemples :</span>
-            <button type="button" onclick="qaFill('Un salarié en CDI, embauché le 2 mai 2014, a été licencié pour motif personnel le 3 mars 2015. Avait-il droit à l’indemnité légale de licenciement ?','fr_travail','2015-03-03')">Indemnité de licenciement en 2015</button>
-            <button type="button" onclick="qaFill('Quelles sont les conditions de validité d’une convention réglementée dans une société anonyme et quelles sont les sanctions en cas de défaut d’autorisation ?','fr_affaires')">Conventions réglementées en SA</button>
-            <button type="button" onclick="qaFill('Quelles sont les étapes et les pièces nécessaires pour créer une SARL selon l’Acte uniforme OHADA ?','ohada')">Créer une SARL (OHADA)</button>
-            <button type="button" onclick="qaFill('Quel délai l’assureur doit-il respecter pour indemniser un sinistre selon le Code CIMA, et quelles sanctions en cas de retard ?','cima')">Délai d’indemnisation (CIMA)</button>
-          </div>
+          <div class="ask-examples" id="ask-examples"></div>
           <ul class="ask-trust">
             <li>Textes officiels cités</li>
             <li>Droit applicable à la date des faits</li>
@@ -3340,32 +3334,11 @@
         <div id="cab-panel" class="cab-panel hidden"></div>
         <div id="legal-result" class="hidden"></div>
 
-        <!-- Quick actions -->
-        <div class="qa-grid" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:0.75rem;margin-bottom:1.5rem">
-          <div class="qa-card" onclick="qaFill('Comment cette règle a-t-elle évolué, quelle version est applicable aujourd’hui et quelles évolutions officielles faut-il surveiller ?','')" style="background:var(--card);border:1px solid var(--border);border-radius:10px;padding:1rem;cursor:pointer;transition:border-color .2s,transform .2s" onmouseover="this.style.borderColor='var(--gold)';this.style.transform='translateY(-2px)'" onmouseout="this.style.borderColor='var(--border)';this.style.transform=''">
-            <div style="font-size:18px;margin-bottom:6px">↔</div>
-            <div style="font-size:12px;font-weight:700;color:var(--text);margin-bottom:4px">Comparer avant et maintenant</div>
-            <div style="font-size:11px;color:var(--sub);line-height:1.4">Origine, modifications, abrogations et droit applicable</div>
-          </div>
-          <div class="qa-card" onclick="qaFill('Quel est l’impact concret des règles OHADA de création d’une SARL : personnes concernées, obligations, délais, risques et actions ?','ohada')" style="background:var(--card);border:1px solid var(--border);border-radius:10px;padding:1rem;cursor:pointer;transition:border-color .2s,transform .2s" onmouseover="this.style.borderColor='var(--gold)';this.style.transform='translateY(-2px)'" onmouseout="this.style.borderColor='var(--border)';this.style.transform=''">
-            <div style="font-size:18px;margin-bottom:6px">🏢</div>
-            <div style="font-size:12px;font-weight:700;color:var(--text);margin-bottom:4px">Mesurer l'impact d'une règle</div>
-            <div style="font-size:11px;color:var(--sub);line-height:1.4">Personnes concernées, obligations, délais et actions</div>
-          </div>
-          <div class="qa-card" onclick="qaFill('Quelles évolutions officiellement adoptées, annoncées ou en projet faut-il surveiller concernant les obligations KYC BCEAO ?','bceao')" style="background:var(--card);border:1px solid var(--border);border-radius:10px;padding:1rem;cursor:pointer;transition:border-color .2s,transform .2s" onmouseover="this.style.borderColor='var(--gold)';this.style.transform='translateY(-2px)'" onmouseout="this.style.borderColor='var(--border)';this.style.transform=''">
-            <div style="font-size:18px;margin-bottom:6px">🏦</div>
-            <div style="font-size:12px;font-weight:700;color:var(--text);margin-bottom:4px">Anticiper un changement</div>
-            <div style="font-size:11px;color:var(--sub);line-height:1.4">Textes adoptés, projets officiels et tendances qualifiées</div>
-          </div>
-          <div class="qa-card" onclick="qaFill('À partir des sanctions CRCA relatives aux retards d’indemnisation, quelles actions immédiates, échéances et preuves faut-il mettre en place ?','cima')" style="background:var(--card);border:1px solid var(--border);border-radius:10px;padding:1rem;cursor:pointer;transition:border-color .2s,transform .2s" onmouseover="this.style.borderColor='var(--gold)';this.style.transform='translateY(-2px)'" onmouseout="this.style.borderColor='var(--border)';this.style.transform=''">
-            <div style="font-size:18px;margin-bottom:6px">⚖️</div>
-            <div style="font-size:12px;font-weight:700;color:var(--text);margin-bottom:4px">Transformer le droit en actions</div>
-            <div style="font-size:11px;color:var(--sub);line-height:1.4">Priorités, échéances et fondements vérifiables</div>
-          </div>
-        </div>
+        <!-- Actions rapides : questions types selon le pays du cabinet -->
+        <div class="qa-grid" id="qa-grid" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:0.75rem;margin-bottom:1.5rem"></div>
 
         <!-- Tip juridique rotatif -->
-        <div id="tip-card" style="background:linear-gradient(135deg,rgba(191,78,30,0.08),rgba(212,165,58,0.06));border:1px solid rgba(191,78,30,0.2);border-radius:10px;padding:0.875rem 1.1rem;margin-bottom:1.25rem;display:flex;align-items:flex-start;gap:10px;cursor:pointer" onclick="nextTip()" title="Cliquez pour un autre conseil">
+        <div id="tip-card" class="zone-ohada" style="background:linear-gradient(135deg,rgba(191,78,30,0.08),rgba(212,165,58,0.06));border:1px solid rgba(191,78,30,0.2);border-radius:10px;padding:0.875rem 1.1rem;margin-bottom:1.25rem;display:flex;align-items:flex-start;gap:10px;cursor:pointer" onclick="nextTip()" title="Cliquez pour un autre conseil">
           <span style="font-size:18px;flex-shrink:0">💡</span>
           <div style="flex:1">
             <div style="font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:1px;color:var(--clay);margin-bottom:3px">Saviez-vous que</div>
@@ -3376,15 +3349,15 @@
 
         <!-- Compteurs corpus + barre de quota -->
         <div id="corpus-stats-bar" style="display:flex;gap:1rem;flex-wrap:wrap;margin-bottom:1.5rem">
-          <div style="background:var(--card);border:1px solid var(--border);border-radius:8px;padding:0.6rem 1rem;display:flex;align-items:center;gap:8px">
+          <div class="zone-ohada" style="background:var(--card);border:1px solid var(--border);border-radius:8px;padding:0.6rem 1rem;display:flex;align-items:center;gap:8px">
             <span style="font-size:18px;font-weight:800;color:var(--gold)" id="ctr-decisions">633</span>
             <span style="font-size:11px;color:var(--sub)">décisions CRCA</span>
           </div>
-          <div style="background:var(--card);border:1px solid var(--border);border-radius:8px;padding:0.6rem 1rem;display:flex;align-items:center;gap:8px">
+          <div class="zone-ohada" style="background:var(--card);border:1px solid var(--border);border-radius:8px;padding:0.6rem 1rem;display:flex;align-items:center;gap:8px">
             <span style="font-size:18px;font-weight:800;color:#6090E0" id="ctr-tca">480+</span>
             <span style="font-size:11px;color:var(--sub)">jugements TCA</span>
           </div>
-          <div style="background:var(--card);border:1px solid var(--border);border-radius:8px;padding:0.6rem 1rem;display:flex;align-items:center;gap:8px">
+          <div class="zone-ohada" style="background:var(--card);border:1px solid var(--border);border-radius:8px;padding:0.6rem 1rem;display:flex;align-items:center;gap:8px">
             <span style="font-size:18px;font-weight:800;color:var(--green)" id="ctr-cascades">4</span>
             <span style="font-size:11px;color:var(--sub)">espaces juridiques reliés</span>
           </div>
@@ -3399,26 +3372,6 @@
           </div>
         </div>
 
-
-        <!-- Services disponibles -->
-        <div id="client-workspace">
-          <div class="empty-state"><div class="empty-icon">⚖️</div><div class="empty-text">Chargement…</div></div>
-        </div>
-
-        <!-- Changer mot de passe client -->
-        <div class="card" style="margin-top:1.25rem;max-width:480px">
-          <div class="card-header"><div class="card-icon">🔑</div><span class="card-title">Changer mon mot de passe</span></div>
-          <div class="card-body">
-            <div id="client-pwd-info" style="font-size:12px;color:var(--sub);margin-bottom:1rem;padding:10px 12px;background:rgba(60,20,5,0.04);border:1px solid var(--border);border-radius:8px">
-              Utilisez votre mot de passe actuel. Si vous l'avez oublié, demandez sa réinitialisation à votre administrateur.
-            </div>
-            <div class="form-group"><label>Mot de passe actuel</label><input type="password" id="client_cur_pwd" placeholder="Votre mot de passe actuel" autocomplete="current-password" /></div>
-            <div class="form-group"><label>Nouveau mot de passe</label><input type="password" id="client_new_pwd" placeholder="Min. 8 caractères" autocomplete="new-password" /></div>
-            <div class="form-group"><label>Confirmer</label><input type="password" id="client_confirm_pwd" placeholder="Répétez le nouveau mot de passe" autocomplete="new-password" /></div>
-            <div id="client-pwd-msg" style="display:none;font-size:13px;margin-bottom:0.75rem;padding:8px 12px;border-radius:6px"></div>
-            <button class="btn btn-primary" onclick="doClientChangePwd()">Mettre à jour le mot de passe</button>
-          </div>
-        </div>
 
       </div>
     </div>
@@ -4078,6 +4031,29 @@
             </div>
           </div>
         </div>
+
+        <!-- Mon compte : services du cabinet et mot de passe (déplacés de la page de question) -->
+        <div class="section-title" style="margin-top:1.75rem">Mon compte</div>
+        <!-- Services disponibles -->
+        <div id="client-workspace">
+          <div class="empty-state"><div class="empty-icon">⚖️</div><div class="empty-text">Chargement…</div></div>
+        </div>
+
+        <!-- Changer mot de passe (compte utilisateur) -->
+        <div class="card" style="margin-top:1.25rem;max-width:480px">
+          <div class="card-header"><div class="card-icon">🔑</div><span class="card-title">Changer mon mot de passe</span></div>
+          <div class="card-body">
+            <div id="client-pwd-info" style="font-size:12px;color:var(--sub);margin-bottom:1rem;padding:10px 12px;background:rgba(60,20,5,0.04);border:1px solid var(--border);border-radius:8px">
+              Utilisez votre mot de passe actuel. Si vous l'avez oublié, demandez sa réinitialisation à votre administrateur.
+            </div>
+            <div class="form-group"><label>Mot de passe actuel</label><input type="password" id="client_cur_pwd" placeholder="Votre mot de passe actuel" autocomplete="current-password" /></div>
+            <div class="form-group"><label>Nouveau mot de passe</label><input type="password" id="client_new_pwd" placeholder="Min. 8 caractères" autocomplete="new-password" /></div>
+            <div class="form-group"><label>Confirmer</label><input type="password" id="client_confirm_pwd" placeholder="Répétez le nouveau mot de passe" autocomplete="new-password" /></div>
+            <div id="client-pwd-msg" style="display:none;font-size:13px;margin-bottom:0.75rem;padding:8px 12px;border-radius:6px"></div>
+            <button class="btn btn-primary" onclick="doClientChangePwd()">Mettre à jour le mot de passe</button>
+          </div>
+        </div>
+
       </div>
     </div>
 
@@ -5601,8 +5577,7 @@ function enterClient(workspace, token) {
 
   buildNav('client');
   switchTab('client');
-  document.getElementById('client-workspace').style.display = '';
-  try { renderClientWorkspace(workspace); } finally { baobabRestoreDraft(); }
+  try { renderClientWorkspace(workspace); } finally { renderHomeForTerritory(); baobabRestoreDraft(); }
 }
 
 function enterAdmin(adminToken, workspace) {
@@ -5620,11 +5595,10 @@ function enterAdmin(adminToken, workspace) {
   // Un avocat ouvre Baobab pour travailler : arrivée sur la page de question, sauf mot de passe provisoire à changer.
   switchTab(workspace.password_is_temporary ? 'admin' : 'client');
   // Page « Intelligence juridique » (question, qualification des faits, historique, dossiers)
-  // ouverte aussi à l'administrateur du cabinet ; les cartes de l'abonnement client y sont masquées.
+  // ouverte aussi à l'administrateur du cabinet.
   document.getElementById('client-title').textContent = 'Intelligence juridique';
   document.getElementById('client-subtitle').textContent = `Espace de ${workspace.organization_name || workspace.owner_name || 'votre cabinet'}.`;
-  document.getElementById('client-workspace').style.display = 'none';
-  try { renderAdminDashboard(workspace, adminToken); } finally { baobabRestoreDraft(); }
+  try { renderAdminDashboard(workspace, adminToken); } finally { renderHomeForTerritory(); baobabRestoreDraft(); }
 }
 
 function enterSuperadmin(token, email = '') {
@@ -5671,7 +5645,7 @@ function goHome() {
 const NAV_CONFIGS = {
   client: [
     { id: 'client',    label: 'Intelligence juridique' },
-    { id: 'biblio',    label: 'Sources & décisions' },
+    { id: 'biblio',    label: 'Jurisprudence ivoirienne' },
     { id: 'afrique',   label: 'Afrique · couverture' },
     { id: 'ohada',     label: 'OHADA' },
     { id: 'veille',    label: 'Anticiper les changements' },
@@ -5682,7 +5656,7 @@ const NAV_CONFIGS = {
   admin: [
     { id: 'admin',    label: 'Tableau de bord' },
     { id: 'client',   label: 'Intelligence juridique' },
-    { id: 'biblio',   label: 'Sources & décisions' },
+    { id: 'biblio',   label: 'Jurisprudence ivoirienne' },
     { id: 'afrique',  label: 'Afrique · couverture' },
     { id: 'ohada',    label: 'OHADA' },
     { id: 'veille',   label: 'Anticiper les changements' },
@@ -5692,7 +5666,7 @@ const NAV_CONFIGS = {
   superadmin: [
     { id: 'superadmin',  label: 'Console' },
     { id: 'submissions', label: 'Soumissions' },
-    { id: 'biblio',      label: 'Sources & décisions' },
+    { id: 'biblio',      label: 'Jurisprudence ivoirienne' },
     { id: 'afrique',     label: 'Afrique · couverture' },
     { id: 'ohada',       label: 'OHADA' },
     { id: 'veille',      label: 'Anticiper les changements' },
@@ -5707,14 +5681,16 @@ const NAV_CONFIGS = {
 // Menu regroupé par usage. Le droit du pays du cabinet vient en tête de « Recherche et analyse »,
 // les autres droits ensuite : Baobab sert seul ou avec AvocAssist, en France comme en zone OHADA.
 const NAV_OHADA = new Set(['BJ', 'BF', 'CI', 'CM', 'CF', 'KM', 'CG', 'CD', 'GA', 'GN', 'GW', 'GQ', 'ML', 'NE', 'SN', 'TD', 'TG']);
-const NAV_LAW_PAGES = ['droit-fr', 'droit-cm', 'ohada', 'afrique'];
+const NAV_LAW_PAGES = ['droit-fr', 'droit-cm', 'ohada', 'biblio', 'afrique'];
 
 function navGroups(items) {
   if (!items.some(i => NAV_LAW_PAGES.includes(i.id) || i.id === 'client')) return [['', items]];
   const territory = ((state.workspace || state.adminWorkspace || {}).territory || '').toUpperCase();
-  const home = territory === 'FR' ? ['droit-fr'] : territory === 'CM' ? ['droit-cm', 'ohada'] : NAV_OHADA.has(territory) ? ['ohada'] : [];
+  // Jurisprudence ivoirienne (CRCA, TCA d'Abidjan) : en tête pour la zone OHADA, dans « Autres droits » ailleurs.
+  const home = territory === 'FR' ? ['droit-fr'] : territory === 'CM' ? ['droit-cm', 'ohada', 'biblio']
+    : NAV_OHADA.has(territory) ? ['ohada', 'biblio'] : [];
   const pick = ids => ids.map(id => items.find(i => i.id === id)).filter(Boolean);
-  const work = pick(['client', ...home, 'biblio']);
+  const work = pick(['client', ...home]);
   const others = pick(NAV_LAW_PAGES.filter(id => !home.includes(id)));
   const watch = pick(['veille']);
   const used = new Set([...work, ...others, ...watch].map(i => i.id));
@@ -5796,6 +5772,59 @@ const serviceCatalog = [
 ];
 
 let currentClientWorkspace = null;
+
+// Accueil de la page de question adapté au pays du cabinet : exemples et questions types en droit
+// français pour un cabinet hors zone OHADA ; OHADA, CIMA et BCEAO, encart et compteurs pour la zone OHADA.
+const HOME_EXAMPLES = {
+  fr: [
+    ['Indemnité de licenciement en 2015', 'Un salarié en CDI, embauché le 2 mai 2014, a été licencié pour motif personnel le 3 mars 2015. Avait-il droit à l’indemnité légale de licenciement ?', 'fr_travail', '2015-03-03'],
+    ['Voiture d’occasion en panne', 'Un particulier a acheté le 10 janvier 2025 une voiture d’occasion à un garage ; le moteur casse le 5 mars 2025. Quels recours contre le vendeur, dans quels délais ?', 'civil', '2025-03-05'],
+    ['Conventions réglementées en SA', 'Quelles sont les conditions de validité d’une convention réglementée dans une société anonyme et quelles sont les sanctions en cas de défaut d’autorisation ?', 'fr_affaires'],
+    ['Clause de non-concurrence', 'Une clause de non-concurrence prévue dans un contrat de travail sans contrepartie financière est-elle valable, et que peut obtenir le salarié ?', 'fr_travail'],
+  ],
+  ohada: [
+    ['Créer une SARL (OHADA)', 'Quelles sont les étapes et les pièces nécessaires pour créer une SARL selon l’Acte uniforme OHADA ?', 'ohada'],
+    ['Délai d’indemnisation (CIMA)', 'Quel délai l’assureur doit-il respecter pour indemniser un sinistre selon le Code CIMA, et quelles sanctions en cas de retard ?', 'cima'],
+    ['Conventions réglementées (OHADA)', 'Quelles conventions passées entre une SARL et son gérant doivent être soumises à l’approbation des associés selon l’AUSCGIE, et quelles sanctions ?', 'ohada'],
+    ['Obligations KYC (BCEAO)', 'Quelles sont les obligations d’identification de la clientèle (KYC) des établissements de crédit dans l’UMOA ?', 'bceao'],
+  ],
+};
+const HOME_ACTIONS = {
+  fr: [
+    ['↔', 'Comparer avant et maintenant', 'Origine, modifications, abrogations et droit applicable', 'Comment cette règle a-t-elle évolué, quelle version est applicable aujourd’hui et quelles évolutions officielles faut-il surveiller ?', ''],
+    ['🏢', 'Mesurer l’impact d’une règle', 'Personnes concernées, obligations, délais et actions', 'Quel est l’impact concret du devoir de vigilance des sociétés mères : entreprises concernées, obligations, délais, risques et actions ?', 'fr_affaires'],
+    ['🏛️', 'Anticiper un changement', 'Textes adoptés, projets officiels et tendances qualifiées', 'Quelles évolutions officiellement adoptées, annoncées ou en projet faut-il surveiller en matière de rupture du contrat de travail ?', 'fr_travail'],
+    ['⚖️', 'Transformer le droit en actions', 'Priorités, échéances et fondements vérifiables', 'Mon client a reçu une mise en demeure de payer une facture qu’il conteste : quelles actions immédiates, échéances et preuves faut-il mettre en place ?', ''],
+  ],
+  ohada: [
+    ['↔', 'Comparer avant et maintenant', 'Origine, modifications, abrogations et droit applicable', 'Comment cette règle a-t-elle évolué, quelle version est applicable aujourd’hui et quelles évolutions officielles faut-il surveiller ?', ''],
+    ['🏢', 'Mesurer l’impact d’une règle', 'Personnes concernées, obligations, délais et actions', 'Quel est l’impact concret des règles OHADA de création d’une SARL : personnes concernées, obligations, délais, risques et actions ?', 'ohada'],
+    ['🏦', 'Anticiper un changement', 'Textes adoptés, projets officiels et tendances qualifiées', 'Quelles évolutions officiellement adoptées, annoncées ou en projet faut-il surveiller concernant les obligations KYC BCEAO ?', 'bceao'],
+    ['⚖️', 'Transformer le droit en actions', 'Priorités, échéances et fondements vérifiables', 'À partir des sanctions CRCA relatives aux retards d’indemnisation, quelles actions immédiates, échéances et preuves faut-il mettre en place ?', 'cima'],
+  ],
+};
+
+function homeZone() {
+  const territory = ((state.workspace || state.adminWorkspace || {}).territory || '').toUpperCase();
+  return NAV_OHADA.has(territory) ? 'ohada' : 'fr';
+}
+
+function renderHomeForTerritory() {
+  const zone = homeZone();
+  const attr = v => escHtml(JSON.stringify(v));
+  const ex = document.getElementById('ask-examples');
+  if (ex) ex.innerHTML = '<span>Exemples :</span>' + HOME_EXAMPLES[zone].map(([label, q, d, date]) =>
+    `<button type="button" onclick="qaFill(${attr(q)}, ${attr(d || '')}, ${attr(date || '')})">${escHtml(label)}</button>`).join('');
+  const grid = document.getElementById('qa-grid');
+  if (grid) grid.innerHTML = HOME_ACTIONS[zone].map(([icon, title, sub, q, d]) => `
+    <div class="qa-card" onclick="qaFill(${attr(q)}, ${attr(d)})" style="background:var(--card);border:1px solid var(--border);border-radius:10px;padding:0.9rem 1rem;cursor:pointer">
+      <div style="font-size:18px;margin-bottom:6px">${icon}</div>
+      <div style="font-size:12px;font-weight:700;color:var(--text);margin-bottom:4px">${escHtml(title)}</div>
+      <div style="font-size:11px;color:var(--sub);line-height:1.4">${escHtml(sub)}</div>
+    </div>`).join('');
+  // Encart « Saviez-vous que » et compteurs CRCA / TCA : corpus africain, affichés en zone OHADA seulement.
+  document.querySelectorAll('#tab-client .zone-ohada').forEach(el => { el.style.display = zone === 'ohada' ? '' : 'none'; });
+}
 
 function qaFill(question, domain, factsDate) {
   const ta = document.getElementById('legal_question');
@@ -6189,8 +6218,7 @@ async function renderAdminDashboard(workspace, adminToken) {
   const statusLabel = statusLabels[status] || 'Statut à vérifier';
   const safeOrg = escHtml(org);
 
-  document.getElementById('admin-subtitle').textContent =
-    `Espace : ${workspace.workspace_id} · ${org}`;
+  document.getElementById('admin-subtitle').textContent = `${org} — gestion du cabinet.`;
 
   document.getElementById('admin-workspace-info').innerHTML = `
     <div class="info-grid">
@@ -6199,7 +6227,7 @@ async function renderAdminDashboard(workspace, adminToken) {
       <div class="info-item">Email administrateur<strong>${escHtml(workspace.admin_email || '—')}</strong></div>
       <div class="info-item">Offre souscrite<strong>${escHtml(plan)}</strong></div>
       <div class="info-item">Statut de l'abonnement<strong>${escHtml(statusLabel)}</strong></div>
-      <div class="info-item">Identifiant de l'espace<strong style="font-family:monospace;font-size:12px">${escHtml(workspace.workspace_id)}</strong></div>
+      <div class="info-item">Pays<strong>${escHtml(countryName(workspace.territory) || workspace.territory || '—')}</strong></div>
     </div>
     <div class="sep"></div>
     <div class="section-title">Identité de la structure</div>
@@ -6209,14 +6237,15 @@ async function renderAdminDashboard(workspace, adminToken) {
     </div>
     <div id="admin-org-msg" style="display:none;font-size:13px;margin-bottom:.75rem;padding:8px 12px;border-radius:6px"></div>
     <button class="btn btn-primary btn-sm" id="admin-org-save" onclick="saveAdminOrganization()">Enregistrer</button>
-    <div style="font-size:11px;color:var(--sub);margin-top:10px">Le code d'accès administrateur est confidentiel et n'est jamais affiché ici.</div>`;
+    <div style="font-size:11px;color:var(--sub);margin-top:10px">Le code d'accès administrateur est confidentiel et n'est jamais affiché ici.
+      Identifiant technique de l'espace (pour le support) : <span style="font-family:monospace">${escHtml(workspace.workspace_id)}</span></div>`;
 
   await refreshAdminRequests(workspace.workspace_id, adminToken);
 
   document.getElementById('admin-stat-org').textContent = org;
   document.getElementById('admin-stat-plan').textContent = plan;
   document.getElementById('admin-stat-status').textContent = statusLabel;
-  document.getElementById('admin-stats').style.display = '';
+  // Les grandes cartes (organisation, offre, statut) répétaient « Informations espace » : laissées masquées.
 }
 
 async function saveAdminOrganization() {
@@ -7083,12 +7112,15 @@ function renderWorkspaceBox(ws) {
   const plan = (ws.plan_details || {});
   const unlimited = ws.subscription_status === 'unlimited_grant';
   const price = localizedPlanPrice(ws.plan, ws.territory);
+  // Même règle que le bandeau : pas de tarif pour un espace ouvert sans paiement (console ou AvocAssist).
+  const paid = !!JSON.parse(sessionStorage.getItem('baobab_last_payment') || 'null');
+  const provided = !unlimited && !paid && ws.provisioned_by && ws.provisioned_by !== 'self_service';
   document.getElementById('workspace-results').innerHTML = `
     <div class="info-grid">
       <div class="info-item">Nom de la structure<strong>${escHtml(ws.organization_name)}</strong></div>
       <div class="info-item">Offre<strong>${escHtml(plan.name || ws.plan)}</strong></div>
       <div class="info-item">Statut<strong>${escHtml(subscriptionStatusLabel(ws.subscription_status))}</strong></div>
-      <div class="info-item">Tarif<strong>${unlimited ? 'Offert' : (price.amount === undefined ? '—' : `${formatBillingPrice(price.amount, price.currency)} / mois`)}</strong></div>
+      <div class="info-item">Tarif<strong>${unlimited ? 'Offert' : provided ? `Accès ouvert ${ws.provisioned_by === 'avocassist' ? 'via AvocAssist' : 'par BAOBAB'}` : (price.amount === undefined ? '—' : `${formatBillingPrice(price.amount, price.currency)} / mois`)}</strong></div>
       <div class="info-item">Demandes internes<strong>${ws.internal_requests_used || 0}</strong></div>
     </div>`;
 }
@@ -8077,7 +8109,9 @@ function fmtError(detail) {
   if (!detail) return 'Erreur inconnue';
   if (typeof detail === 'string') return detail;
   if (Array.isArray(detail)) return detail.map(i => `${(i.loc||[]).join('.')}: ${i.msg}`).join(' | ');
-  return JSON.stringify(detail);
+  // Service hors abonnement ou refus structuré : la phrase du serveur, jamais l'objet technique.
+  if (detail.message) return detail.message + (detail.upgrade_required ? ' Consultez la rubrique « Abonnement » pour voir les offres.' : '');
+  return 'Le service a renvoyé une erreur. Réessayez ; si elle persiste, signalez-la au support.';
 }
 
 // ════════════════════════════════════════════════
