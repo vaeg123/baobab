@@ -5572,6 +5572,7 @@ function enterClient(workspace, token) {
 
   buildNav('client');
   switchTab('client');
+  document.getElementById('client-workspace').style.display = '';
   try { renderClientWorkspace(workspace); } finally { baobabRestoreDraft(); }
 }
 
@@ -5588,7 +5589,12 @@ function enterAdmin(adminToken, workspace) {
 
   buildNav('admin');
   switchTab('admin');
-  renderAdminDashboard(workspace, adminToken);
+  // Page « Intelligence juridique » (question, qualification des faits, historique, dossiers)
+  // ouverte aussi à l'administrateur du cabinet ; les cartes de l'abonnement client y sont masquées.
+  document.getElementById('client-title').textContent = 'Intelligence juridique';
+  document.getElementById('client-subtitle').textContent = `Espace de ${workspace.organization_name || workspace.owner_name || 'votre cabinet'}.`;
+  document.getElementById('client-workspace').style.display = 'none';
+  try { renderAdminDashboard(workspace, adminToken); } finally { baobabRestoreDraft(); }
 }
 
 function enterSuperadmin(token, email = '') {
@@ -5645,6 +5651,7 @@ const NAV_CONFIGS = {
   ],
   admin: [
     { id: 'admin',    label: 'Tableau de bord' },
+    { id: 'client',   label: 'Intelligence juridique' },
     { id: 'biblio',   label: 'Sources & décisions' },
     { id: 'afrique',  label: 'Afrique · couverture' },
     { id: 'ohada',    label: 'OHADA' },
@@ -8303,7 +8310,7 @@ function analyserQuestion(opts = {}) {
       question: texte,
       corpus: domaine === 'cima' ? 'cima' : domaine === 'ohada' ? 'ohada' : domaine === 'ci' ? 'ci' : 'all',
       // Droit français : choisi dans la liste, ou espace d'un cabinet établi en France
-      country_code: (opts.fromQualification || domaine.startsWith('fr_') || (!domaine && (state.workspace?.territory || '').toUpperCase() === 'FR')) ? 'FR' : undefined,
+      country_code: (opts.fromQualification || domaine.startsWith('fr_') || (!domaine && ((state.workspace || state.adminWorkspace)?.territory || '').toUpperCase() === 'FR')) ? 'FR' : undefined,
       // Droit français : versions des articles applicables à la date des faits (facultatif)
       facts_date: document.getElementById('question_facts_date')?.value || undefined,
       from_qualification: opts.fromQualification ? true : undefined,
