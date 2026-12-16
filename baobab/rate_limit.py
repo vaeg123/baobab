@@ -55,8 +55,10 @@ def _normalize_database_url(database_url: str) -> str:
 
 async def _connect() -> asyncpg.Connection:
     from baobab import db_pool
+    from baobab.api.routes.accounts import _database_url
 
-    return await db_pool.connect(_normalize_database_url(settings.database_url), statement_cache_size=0)
+    # Même adresse normalisée que les comptes : un seul réservoir de connexions pour les deux.
+    return await db_pool.connect(_database_url(), statement_cache_size=0)
 
 
 async def _ensure_table(conn: asyncpg.Connection) -> None:

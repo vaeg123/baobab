@@ -8,8 +8,8 @@ connexion au réservoir au lieu de la fermer.
 Garde-fous :
 - un réservoir par adresse, options et boucle d'événements (une connexion asyncpg ne peut pas
   servir dans une autre boucle) ;
-- une connexion inactive depuis 60 s est fermée (Neon coupe les connexions de son côté quand la
-  base se met en veille) ;
+- une connexion inactive depuis 4 min est fermée, avant la mise en veille de Neon (5 min) qui
+  coupe les connexions de son côté ; une coupure survenue malgré tout est rattrapée (ci-dessous) ;
 - si Neon a coupé une connexion, la requête est relancée une fois sur une connexion neuve, hors
   transaction seulement ;
 - `BAOBAB_DB_POOL=0` revient à une connexion par accès, sans redéploiement de code.
@@ -29,7 +29,7 @@ _POOLS: dict[tuple, asyncpg.Pool] = {}
 _LOOPS: dict[tuple, asyncio.AbstractEventLoop] = {}
 _LOCK: dict[int, asyncio.Lock] = {}
 MAX_SIZE = 5
-IDLE_SECONDS = 60.0
+IDLE_SECONDS = 240.0  # sous la mise en veille de Neon (5 min sans activité)
 _RETRIED = ("execute", "executemany", "fetch", "fetchrow", "fetchval")
 
 

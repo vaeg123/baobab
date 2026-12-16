@@ -80,7 +80,7 @@ def test_connection_is_reused_after_close(fake_pools):
     asyncio.run(run())
     pool = fake_pools[0]
     assert len(fake_pools) == 1 and pool.created == 1 and pool.released == [1, 1]
-    assert pool.kwargs["statement_cache_size"] == 0 and pool.kwargs["max_inactive_connection_lifetime"] == 60.0
+    assert pool.kwargs["statement_cache_size"] == 0 and pool.kwargs["max_inactive_connection_lifetime"] == 240.0
 
 
 def test_options_get_separate_pools(fake_pools):
