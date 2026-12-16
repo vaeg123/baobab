@@ -14,6 +14,11 @@
     python scripts/import_fr_articles.py tester
         Lecture seule : exécute sur la base les fonctions de Baobab qui lisent l'index
         de jurisprudence (numéro de pourvoi, recherche par mots, Conseil constitutionnel).
+    python scripts/import_fr_articles.py reservoir
+        Essaie le réservoir de connexions (baobab/db_pool.py) sur la vraie base, sans rien écrire :
+        durée d'une connexion neuve et d'une connexion réutilisée, reprise après une connexion
+        coupée par le serveur. Adresse lue dans le presse-papiers, comme « tester ».
+
     python scripts/import_fr_articles.py dossiers [--oui]
         Crée les tables de l'historique des analyses et des dossiers clients (migration 025),
         puis exécute les requêtes de Baobab sur un espace de vérification qui est ensuite effacé.
@@ -318,13 +323,71 @@ async def setup_dossiers() -> None:
     print("Espace de vérification effacé." + ("" if all(ok for _, ok in checks) else " Des contrôles ont échoué."))
 
 
+async def check_pool() -> None:
+    """Réservoir de connexions sur la vraie base : lecture seule, aucune donnée modifiée."""
+    import time
+
+    sys.path.insert(0, str(ROOT))
+    from baobab import db_pool
+
+    url = read_clipboard()
+    if not url.strip().startswith(("postgres://", "postgresql://", "postgresql+asyncpg://")):
+        sys.exit("Le presse-papiers ne contient pas une adresse de base PostgreSQL : copiez DATABASE_URL depuis Vercel puis relancez.")
+    dsn = normalize(url)
+    checks = []
+
+    async def timed(open_conn) -> float:
+        started = time.monotonic()
+        conn = await open_conn()
+        try:
+            assert await conn.fetchval("SELECT 1") == 1
+        finally:
+            await conn.close()
+        return (time.monotonic() - started) * 1000
+
+    direct = [await timed(lambda: asyncpg.connect(dsn, statement_cache_size=0, timeout=20)) for _ in range(3)]
+    pooled = [await timed(lambda: db_pool.connect(dsn, statement_cache_size=0)) for _ in range(4)]
+    print(f"Connexion neuve à chaque accès : {', '.join(f'{t:.0f}' for t in direct)} ms")
+    print(f"Réservoir (1re puis réutilisées) : {', '.join(f'{t:.0f}' for t in pooled)} ms")
+    checks.append(("connexion réutilisée plus rapide qu'une connexion neuve", max(pooled[1:]) < min(direct)))
+    other = [await timed(lambda: db_pool.connect(dsn)) for _ in range(2)]
+    checks.append(("réservoir avec cache de requêtes (comme la recherche)", len(other) == 2))
+
+    # Connexion coupée côté serveur : la connexion du réservoir coupe sa propre connexion serveur
+    # (avec le répartiteur de Neon, une autre connexion peut partager la même connexion serveur),
+    # puis la requête suivante doit réussir sur une connexion valide.
+    conn = await db_pool.connect(dsn, statement_cache_size=0)
+    try:
+        await conn.fetchval("SELECT pg_terminate_backend(pg_backend_pid())")
+        cut = "aucune erreur visible"
+    except Exception as exc:  # noqa: BLE001 - la coupure interrompt normalement la requête
+        cut = exc.__class__.__name__
+    finally:
+        await conn.close()
+    await asyncio.sleep(0.5)
+    try:
+        conn = await db_pool.connect(dsn, statement_cache_size=0)
+        try:
+            ok = await conn.fetchval("SELECT 1") == 1
+        finally:
+            await conn.close()
+    except Exception as exc:  # noqa: BLE001 - le contrôle rapporte l'échec au lieu de s'arrêter
+        print(f"  erreur après coupure : {exc.__class__.__name__}: {exc}")
+        ok = False
+    checks.append((f"reprise après connexion coupée (coupure : {cut})", ok))
+    for pool in list(db_pool._POOLS.values()):  # noqa: SLF001
+        await pool.close()
+    for label, ok in checks:
+        print(("✓ " if ok else "✗ ") + label)
+
+
 async def main() -> None:
     for stream in (sys.stdout, sys.stderr):  # accents lisibles dans le terminal Windows
         try:
             stream.reconfigure(encoding="utf-8")
         except (AttributeError, ValueError):
             pass
-    if len(sys.argv) < 2 or sys.argv[1] not in {"verifier", "importer", "jurisprudence", "tester", "dossiers"}:
+    if len(sys.argv) < 2 or sys.argv[1] not in {"verifier", "importer", "jurisprudence", "tester", "dossiers", "reservoir"}:
         sys.exit(__doc__)
     if sys.argv[1] in {"importer", "jurisprudence"} and (len(sys.argv) < 3 or not Path(sys.argv[2]).is_file()):
         sys.exit("Indiquez le fichier .jsonl.gz produit par extract_dila_legi.py ou extract_dila_juri.py.")
@@ -340,6 +403,9 @@ async def main() -> None:
         return
     if sys.argv[1] == "dossiers":
         await setup_dossiers()
+        return
+    if sys.argv[1] == "reservoir":
+        await check_pool()
         return
     conn = await connect()
     try:

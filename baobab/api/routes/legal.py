@@ -321,7 +321,9 @@ class DocResult(BaseModel):
 async def _conn():
     if not HAS_ASYNCPG:
         raise HTTPException(503, "asyncpg non disponible")
-    return await asyncpg.connect(DATABASE_URL)
+    from baobab import db_pool
+
+    return await db_pool.connect(DATABASE_URL)
 
 
 def _row_to_doc(row, score: float | None = None) -> dict:
@@ -778,15 +780,18 @@ async def analyze_question(
     """
     # IP throttling en complément du quota par compte : ralentit aussi un
     # abus distribué sur plusieurs comptes gratuits créés en masse.
+    checks_started = time.monotonic()
     await enforce_rate_limit(
         key=f"legal-analyze:{client_ip(http_request)}", limit=30, window_seconds=3600
     )
+    limit_ms = round((time.monotonic() - checks_started) * 1000)
 
     from baobab.api.routes.accounts import analysis_quota
 
     quota_info = await analysis_quota(x_user_token, req.from_qualification)
+    checks = {"limite_ms": limit_ms, "quota_ms": round((time.monotonic() - checks_started) * 1000) - limit_ms}
 
-    async for event in _analysis_events(req, quota_info, stream=False):
+    async for event in _analysis_events(req, quota_info, stream=False, checks=checks):
         if event["event"] == "resultat":
             return event["data"]
 
@@ -799,16 +804,19 @@ async def analyze_question_stream(
 ):
     """Même analyse que /legal/analyze, envoyée au fur et à mesure (une ligne JSON par événement) :
     l'avocat voit les sources puis la rédaction sans attendre la fin."""
+    checks_started = time.monotonic()
     await enforce_rate_limit(
         key=f"legal-analyze:{client_ip(http_request)}", limit=30, window_seconds=3600
     )
+    limit_ms = round((time.monotonic() - checks_started) * 1000)
     from baobab.api.routes.accounts import analysis_quota
 
     quota_info = await analysis_quota(x_user_token, req.from_qualification)
+    checks = {"limite_ms": limit_ms, "quota_ms": round((time.monotonic() - checks_started) * 1000) - limit_ms}
 
     async def lines():
         try:
-            async for event in _analysis_events(req, quota_info, stream=True):
+            async for event in _analysis_events(req, quota_info, stream=True, checks=checks):
                 yield json.dumps(event, ensure_ascii=False, default=str) + "\n"
         except HTTPException as exc:
             yield json.dumps({"event": "erreur", "status": exc.status_code, "detail": exc.detail}, ensure_ascii=False) + "\n"
@@ -844,11 +852,12 @@ async def export_docx(req: ExportRequest, x_user_token: str = Header(...)):
     )
 
 
-async def _analysis_events(req: AnalyzeRequest, quota_info: dict, stream: bool):
+async def _analysis_events(req: AnalyzeRequest, quota_info: dict, stream: bool, checks: dict | None = None):
     """Étapes de l'analyse sous forme d'événements : étape en cours, sources, texte rédigé
     (en flux seulement) puis résultat complet, identique à la réponse de /legal/analyze."""
     # Étape 1 : récupérer le contexte documentaire
     started = time.monotonic()
+    first_text_ms = None
     yield {"event": "etape", "etape": "recherche"}
     search_req = SearchRequest(
         query=req.question,
@@ -994,6 +1003,8 @@ async def _analysis_events(req: AnalyzeRequest, quota_info: dict, stream: bool):
                 async for event in events:
                     if event.type == "content_block_delta" and getattr(event.delta, "type", "") == "text_delta":
                         parts.append(event.delta.text)
+                        if first_text_ms is None:
+                            first_text_ms = round((time.monotonic() - started) * 1000)
                         yield {"event": "texte", "t": event.delta.text}
                     elif event.type == "content_block_start" and getattr(event.content_block, "type", "") == "fallback":
                         parts = []
@@ -1041,6 +1052,8 @@ async def _analysis_events(req: AnalyzeRequest, quota_info: dict, stream: bool):
         "total_ms": round((time.monotonic() - started) * 1000),
         "caracteres": len(analysis or ""),
         "output_tokens": output_tokens,
+        "premier_texte_ms": first_text_ms,
+        **(checks or {}),
     }
     _LOG.info("analyse %s", json.dumps({"francais": french, "flux": stream, **timings}))
     yield {"event": "resultat", "data": {

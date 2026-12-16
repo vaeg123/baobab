@@ -10,7 +10,7 @@ import asyncpg
 from fastapi import APIRouter, Header, HTTPException, Request, status
 from pydantic import BaseModel, Field
 
-from baobab import notifications, sessions
+from baobab import db_pool, notifications, sessions
 from baobab.auth import constant_time_equals, hash_password, verify_password, verify_superadmin_jwt
 from baobab.billing import PLAN_PRICES, price_for_plan
 from baobab.config import settings
@@ -260,7 +260,7 @@ def _use_database() -> bool:
 
 async def _connect_db():
     try:
-        return await asyncpg.connect(_database_url(), statement_cache_size=0)
+        return await db_pool.connect(_database_url(), statement_cache_size=0)
     except Exception as exc:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,

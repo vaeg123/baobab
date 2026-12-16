@@ -54,7 +54,9 @@ def _normalize_database_url(database_url: str) -> str:
 
 
 async def _connect() -> asyncpg.Connection:
-    return await asyncpg.connect(_normalize_database_url(settings.database_url), statement_cache_size=0)
+    from baobab import db_pool
+
+    return await db_pool.connect(_normalize_database_url(settings.database_url), statement_cache_size=0)
 
 
 async def _ensure_table(conn: asyncpg.Connection) -> None:

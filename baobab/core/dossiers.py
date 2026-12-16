@@ -187,9 +187,9 @@ class PostgresStore:
         self.dsn = dsn
 
     async def _conn(self):
-        import asyncpg
+        from baobab import db_pool
 
-        return await asyncpg.connect(self.dsn)
+        return await db_pool.connect(self.dsn)
 
     async def save_result(self, ws: str, kind: str, data: dict, dossier_id: str | None = None) -> dict:
         conn = await self._conn()
