@@ -94,6 +94,7 @@ class MemoryStore:
     def __init__(self) -> None:
         self.dossiers: dict[str, dict] = {}
         self.results: dict[str, dict] = {}
+        self._seq = 0  # départage deux enregistrements de la même horloge (résolution grossière sous Windows)
 
     async def save_result(self, ws: str, kind: str, data: dict, dossier_id: str | None = None) -> dict:
         if dossier_id and not await self.get_dossier(ws, dossier_id):
@@ -101,9 +102,11 @@ class MemoryStore:
         row = {"result_id": new_id("res"), "workspace_id": ws, "dossier_id": dossier_id, "kind": kind,
                "titre": result_title(kind, data), "question": result_question(kind, data), "data": data,
                "echeances": extract_deadlines(kind, data), "created_at": datetime.now(UTC).isoformat()}
+        self._seq += 1
+        row["_seq"] = self._seq
         self.results[row["result_id"]] = row
         unfiled = sorted((r for r in self.results.values() if r["workspace_id"] == ws and not r["dossier_id"]),
-                         key=lambda r: r["created_at"], reverse=True)
+                         key=lambda r: (r["created_at"], r["_seq"]), reverse=True)
         for old in unfiled[HISTORY_LIMIT:]:
             del self.results[old["result_id"]]
         return _summary(row)
@@ -112,7 +115,7 @@ class MemoryStore:
         rows = [r for r in self.results.values() if r["workspace_id"] == ws
                 and (dossier_id is None or r["dossier_id"] == dossier_id)
                 and (not q or q.lower() in f"{r['titre']} {r['question']}".lower())]
-        return [_summary(r) for r in sorted(rows, key=lambda r: r["created_at"], reverse=True)[:limit]]
+        return [_summary(r) for r in sorted(rows, key=lambda r: (r["created_at"], r["_seq"]), reverse=True)[:limit]]
 
     async def get_result(self, ws: str, result_id: str) -> dict | None:
         row = self.results.get(result_id)
@@ -207,7 +210,7 @@ class PostgresStore:
                     """DELETE FROM legal_saved_results WHERE result_id IN (
                          SELECT result_id FROM legal_saved_results
                          WHERE workspace_id = $1 AND dossier_id IS NULL
-                         ORDER BY created_at DESC OFFSET $2)""", ws, HISTORY_LIMIT)
+                         ORDER BY created_at DESC, result_id DESC OFFSET $2)""", ws, HISTORY_LIMIT)
             return _pg_summary(row)
         finally:
             await conn.close()
@@ -220,7 +223,7 @@ class PostgresStore:
                    FROM legal_saved_results
                    WHERE workspace_id = $1 AND ($2::text IS NULL OR dossier_id = $2)
                      AND ($3 = '' OR (titre || ' ' || coalesce(question, '')) ILIKE '%' || $3 || '%')
-                   ORDER BY created_at DESC LIMIT $4""",
+                   ORDER BY created_at DESC, result_id DESC LIMIT $4""",
                 ws, dossier_id, _like(q), limit)
             return [_pg_summary(r) for r in rows]
         finally:
