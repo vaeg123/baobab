@@ -859,6 +859,16 @@ async def _analysis_events(req: AnalyzeRequest, quota_info: dict, stream: bool, 
     started = time.monotonic()
     first_text_ms = None
     yield {"event": "etape", "etape": "recherche"}
+    import re as _re
+    from baobab.core.french_law import context_block, french_prompt_rules, is_french_question, unverified_citations
+
+    french = req.corpus in ("all", "fr") and is_french_question(
+        req.question, req.country_code, req.jurisdiction_code
+    )
+    mentions_africa = bool(_re.search(
+        r"ohada|cima|ccja|uemoa|cemac|cedeao|afrique|africain|c[ôo]te d['’]ivoire|cameroun|s[ée]n[ée]gal",
+        req.question, _re.I,
+    ))
     search_req = SearchRequest(
         query=req.question,
         corpus=req.corpus,
@@ -870,15 +880,15 @@ async def _analysis_events(req: AnalyzeRequest, quota_info: dict, stream: bool, 
     )
 
     try:
-        search_result = await _search_corpus_impl(search_req)
-        docs = search_result.get("results", [])
+        # Question de droit français sans lien avec l'Afrique : le corpus africain ne répond pas,
+        # ses résultats étaient écartés ; la recherche n'est plus lancée.
+        docs = [] if french and not mentions_africa else (await _search_corpus_impl(search_req)).get("results", [])
     except HTTPException:
         raise
     except Exception as exc:
         raise HTTPException(503, f"Erreur base de données : {exc}") from exc
 
     # Récupère le texte intégral pour chaque document trouvé
-    import re as _re
     import html as _html
 
     def _clean_text(raw: str) -> str:
@@ -912,16 +922,7 @@ async def _analysis_events(req: AnalyzeRequest, quota_info: dict, stream: bool, 
             pass  # on continue sans les textes intégraux si erreur
 
     # Droit français : textes officiels Légifrance et décisions Judilibre
-    from baobab.core.french_law import context_block, french_prompt_rules, is_french_question, unverified_citations
-
     api_key = os.environ.get("ANTHROPIC_API_KEY", "")
-    french = req.corpus in ("all", "fr") and is_french_question(
-        req.question, req.country_code, req.jurisdiction_code
-    )
-    mentions_africa = bool(_re.search(
-        r"ohada|cima|ccja|uemoa|cemac|cedeao|afrique|africain|c[ôo]te d['’]ivoire|cameroun|s[ée]n[ée]gal",
-        req.question, _re.I,
-    ))
     official_sources: list[dict] = []
     facts: dict | None = None
     if french:

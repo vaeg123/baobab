@@ -646,27 +646,40 @@ async def _constit_decisions(keywords: str) -> list[dict]:
     return await _legifrance_decisions(keywords, "constit", 1)
 
 
+async def _timed(label: str, awaitable, sink: dict | None):
+    """Attend `awaitable` et note sa durée (ms) dans `sink[label]` : journal des lectures de sources."""
+    started = time.monotonic()
+    try:
+        return await awaitable
+    finally:
+        if sink is not None:
+            sink[label] = round((time.monotonic() - started) * 1000)
+
+
 async def _gather_decisions(keywords: str, chamber: str | None, courts: list[str],
-                            landmarks: list[str] | None = None) -> list[dict]:
+                            landmarks: list[str] | None = None, durations: dict | None = None) -> list[dict]:
     """Jurisprudence pour l'analyse, en parallèle : arrêts de principe désignés par leur numéro et
     vérifiés sur Judilibre, formations solennelles de la Cour de cassation (chambre mixte, assemblée
     plénière), arrêts publiés au Bulletin, arrêts les plus proches de la question, puis, si utiles,
     Conseil d'État, Conseil constitutionnel et cours d'appel."""
     # (recherche, nombre gardé, recherche large dont les résultats doivent porter sur la question)
-    plan: list[tuple] = [(_landmark_decision(n), 1, False) for n in landmarks or []]
+    def t(label, awaitable):
+        return _timed(label, awaitable, durations)
+
+    plan: list[tuple] = [(t(f"principe {n}", _landmark_decision(n)), 1, False) for n in landmarks or []]
     plan += [
-        (_search_decisions(keywords, ["mi", "pl"], 4, operator="and"), 2, True),
-        (_search_decisions(keywords, chamber, 5, operator="and", publication=["b"]), 3, True),
-        (_search_decisions(keywords, chamber, 5), 4, False),
+        (t("judilibre formations solennelles", _search_decisions(keywords, ["mi", "pl"], 4, operator="and")), 2, True),
+        (t("judilibre bulletin", _search_decisions(keywords, chamber, 5, operator="and", publication=["b"])), 3, True),
+        (t("judilibre proches", _search_decisions(keywords, chamber, 5)), 4, False),
     ]
     if "ce" in courts:
-        plan.append((_legifrance_decisions(keywords, "cetat", 2), 2, False))
+        plan.append((t("conseil d'etat", _legifrance_decisions(keywords, "cetat", 2)), 2, False))
     if "constit" in courts:
-        plan.append((_constit_decisions(keywords), 1, False))
+        plan.append((t("conseil constitutionnel", _constit_decisions(keywords)), 1, False))
     # index local des arrêts publiés au Bulletin : sans appel aux API PISTE
-    plan.append((_local_decision_search(keywords, chamber, 6), 2, "loose"))
+    plan.append((t("index local", _local_decision_search(keywords, chamber, 6)), 2, "loose"))
     if "ca" in courts:
-        plan.append((_search_decisions(keywords, None, 4, operator="and", jurisdiction="ca"), 2, True))
+        plan.append((t("cours d'appel", _search_decisions(keywords, None, 4, operator="and", jurisdiction="ca")), 2, True))
     groups = await asyncio.gather(*[search for search, _, _ in plan], return_exceptions=True)
     roots = _keyword_roots(keywords)
     decisions: list[dict] = []
@@ -732,8 +745,11 @@ async def gather_french_sources(question: str, *, api_key: str | None, model: st
     # Lecture des sources bornée dans le temps : un service PISTE ralenti (I-002) ne retarde plus
     # l'analyse ; ce qui n'est pas arrivé à temps est omis et signalé dans le journal.
     as_of = facts["date"] if facts else None
-    tasks = [asyncio.ensure_future(_fetch_article(ref, as_of)) for ref in refs]
-    tasks.append(asyncio.ensure_future(_gather_decisions(keywords, chamber, courts, landmarks)))
+    durations: dict[str, int] = {}
+    labels = [_ref_label(r) if (r.get("code") in FRENCH_CODES or r.get("nature")) else str(r) for r in refs]
+    tasks = [asyncio.ensure_future(_timed(label, _fetch_article(ref, as_of), durations))
+             for label, ref in zip(labels, refs)]
+    tasks.append(asyncio.ensure_future(_gather_decisions(keywords, chamber, courts, landmarks, durations)))
     _, late = await asyncio.wait(tasks, timeout=SOURCES_BUDGET_SECONDS)
     for task in late:
         task.cancel()
@@ -745,9 +761,11 @@ async def gather_french_sources(question: str, *, api_key: str | None, model: st
     decisions = done(tasks[-1]) if isinstance(done(tasks[-1]), list) else []
     _LOG.info("sources %s", json.dumps({
         "choix_ms": chosen_ms, "lecture_ms": round((time.monotonic() - started) * 1000) - chosen_ms,
-        "textes_proposes": [_ref_label(r) if (r.get("code") in FRENCH_CODES or r.get("nature")) else str(r) for r in refs],
-        "hors_delai": [_ref_label(refs[i]) if i < len(refs) else "jurisprudence"
+        "textes_proposes": labels,
+        "hors_delai": [labels[i] if i < len(refs) else "jurisprudence"
                        for i, t in enumerate(tasks) if t in late],
+        # durée de chaque lecture, la plus longue d'abord (une lecture hors délai n'y figure pas)
+        "durees_ms": dict(sorted(durations.items(), key=lambda kv: -kv[1])),
     }, ensure_ascii=False))
     return {"sources": articles + decisions, "facts": facts}
 

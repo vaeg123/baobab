@@ -110,8 +110,12 @@ def test_french_question_is_answered_from_official_sources(monkeypatch):
     async def no_ohada(conn, question, limit=6):
         raise AssertionError("pas de recherche OHADA pour une question de droit français")
 
+    async def no_corpus(req):
+        raise AssertionError("pas de recherche dans le corpus africain pour une question de droit français")
+
     monkeypatch.setattr("baobab.api.routes.legal_fr.gather_french_sources", fake_gather)
     monkeypatch.setattr(legal, "_search_ohada_provisions", no_ohada)
+    monkeypatch.setattr(legal, "_search_corpus_impl", no_corpus)
 
     response = client.post(
         "/api/v1/legal/analyze",
@@ -261,3 +265,28 @@ def test_streamed_analysis_reports_errors_as_an_event(monkeypatch):
     monkeypatch.setattr(legal, "_search_corpus_impl", _broken)
     events = _stream_events("Délai de l'AGO dans une SARL OHADA ?")
     assert events[-1]["event"] == "erreur"
+
+
+def test_french_question_mentioning_africa_still_searches_the_african_corpus(monkeypatch):
+    captured, searched = {}, []
+    _bypass_guards(monkeypatch)
+    _install_fake_anthropic(monkeypatch, captured, '{"type": "analyse", "titre": "Bail"}')
+
+    async def fake_gather(question, *, api_key, model, facts_date_input=None):
+        return {"sources": [], "facts": None}
+
+    async def corpus(req):
+        searched.append(req.query)
+        return {"results": []}
+
+    monkeypatch.setattr("baobab.api.routes.legal_fr.gather_french_sources", fake_gather)
+    monkeypatch.setattr(legal, "_search_corpus_impl", corpus)
+    response = client.post(
+        "/api/v1/legal/analyze",
+        json={"question": "Bail commercial en France et en Côte d'Ivoire (OHADA) : quelles différences ?",
+              "country_code": "FR"},
+        headers={"X-User-Token": "token"},
+    )
+    assert response.status_code == 200
+    assert len(searched) == 1
+

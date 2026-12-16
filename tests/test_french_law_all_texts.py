@@ -301,7 +301,7 @@ def test_gather_passes_suggested_landmarks(monkeypatch):
         return {"articles": [], "jurisprudence": "non-concurrence", "chambre": "soc",
                 "arrets_de_principe": ["00-45.387"]}
 
-    async def fake_gather(keywords, chamber, courts, landmarks=None):
+    async def fake_gather(keywords, chamber, courts, landmarks=None, durations=None):
         seen["landmarks"] = landmarks
         return []
 
@@ -311,3 +311,32 @@ def test_gather_passes_suggested_landmarks(monkeypatch):
     monkeypatch.setattr(legal_fr, "_gather_decisions", fake_gather)
     asyncio.run(legal_fr.gather_french_sources("Clause de non-concurrence ?", api_key="k", model="m"))
     assert seen["landmarks"] == ["00-45.387"]
+
+
+def test_gather_logs_duration_of_each_source_read(monkeypatch, caplog):
+    """Le journal « sources » donne la durée de chaque lecture, la plus longue d'abord."""
+    import logging
+
+    async def fake_suggest(question, api_key, model):
+        return {"articles": [{"code": "civil", "num": "1641"}], "jurisprudence": "vice caché"}
+
+    async def fake_fetch(ref, as_of=None):
+        await asyncio.sleep(0.05)
+        return []
+
+    async def fake_search(*args, **kwargs):
+        return []
+
+    monkeypatch.setattr(legal_fr, "PISTE_CLIENT_ID", "id")
+    monkeypatch.setattr(legal_fr, "PISTE_CLIENT_SECRET", "secret")
+    monkeypatch.setattr(legal_fr, "_suggest_french_refs", fake_suggest)
+    monkeypatch.setattr(legal_fr, "_fetch_article", fake_fetch)
+    monkeypatch.setattr(legal_fr, "_search_decisions", fake_search)
+    monkeypatch.setattr(legal_fr, "_local_decision_search", fake_search)
+    with caplog.at_level(logging.INFO, logger=legal_fr._LOG.name):
+        asyncio.run(legal_fr.gather_french_sources("Vice caché ?", api_key="k", model="m"))
+    logged = next(r.getMessage() for r in caplog.records if r.getMessage().startswith("sources "))
+    durations = __import__("json").loads(logged[len("sources "):])["durees_ms"]
+    assert list(durations)[0] == "Code civil, art. 1641"
+    assert {"judilibre bulletin", "judilibre proches", "index local"} <= set(durations)
+
