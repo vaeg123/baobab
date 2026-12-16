@@ -19,6 +19,10 @@
         durée d'une connexion neuve et d'une connexion réutilisée, reprise après une connexion
         coupée par le serveur. Adresse lue dans le presse-papiers, comme « tester ».
 
+    python scripts/import_fr_articles.py migrer-026 [--oui]
+        Enregistre le texte indexé des arrêts dans une colonne (migration 026), après avoir mesuré
+        la recherche par mots de l'analyse ; la mesure est refaite ensuite pour comparer.
+
     python scripts/import_fr_articles.py dossiers [--oui]
         Crée les tables de l'historique des analyses et des dossiers clients (migration 025),
         puis exécute les requêtes de Baobab sur un espace de vérification qui est ensuite effacé.
@@ -323,6 +327,51 @@ async def setup_dossiers() -> None:
     print("Espace de vérification effacé." + ("" if all(ok for _, ok in checks) else " Des contrôles ont échoué."))
 
 
+SEARCH_COLUMN_MIGRATION = ROOT / "baobab" / "db" / "migrations" / "026_french_decisions_search_column.sql"
+
+
+async def migrate_026() -> None:
+    """Migration 026 encadrée par la mesure de la recherche par mots de l'analyse (lecture seule)."""
+    import time
+
+    url = read_clipboard()
+    if not url.strip().startswith(("postgres://", "postgresql://", "postgresql+asyncpg://")):
+        sys.exit("Le presse-papiers ne contient pas une adresse de base PostgreSQL : copiez DATABASE_URL depuis Vercel puis relancez.")
+    conn = await asyncpg.connect(normalize(url), statement_cache_size=0, timeout=20)
+    words = "voiture occasion moteur vice caché garantie conformité vendeur professionnel"
+    query = ("SELECT count(*) FROM legal_fr_decisions d, "
+             "to_tsquery('simple', replace(plainto_tsquery('french', $1)::text, ' & ', ' | ')) AS q "
+             "WHERE {expr} @@ q AND d.jurisdiction = 'cc'")
+
+    async def measure(expr: str, label: str) -> None:
+        for attempt in (1, 2):  # la 2e mesure, données en mémoire, est la plus représentative
+            started = time.monotonic()
+            count = await conn.fetchval(query.format(expr=expr), words)
+            print(f"  {label}, mesure {attempt} : {count} arrêts trouvés en {(time.monotonic() - started) * 1000:.0f} ms")
+
+    try:
+        total = await conn.fetchval("SELECT count(*) FROM legal_fr_decisions")
+        print(f"Index local : {total} décisions.")
+        await measure("french_decision_tsv(d.titrage, d.sommaire)", "Recherche actuelle (texte recalculé)")
+        exists = await conn.fetchval(
+            "SELECT EXISTS (SELECT 1 FROM information_schema.columns "
+            "WHERE table_name = 'legal_fr_decisions' AND column_name = 'search_tsv')")
+        if exists:
+            print("Colonne search_tsv déjà présente : migration 026 non rejouée.")
+        elif confirm(f"Ajouter la colonne search_tsv et son index à {total} décisions (migration 026) ?"):
+            started = time.monotonic()
+            await conn.execute(SEARCH_COLUMN_MIGRATION.read_text(encoding="utf-8"), timeout=600)
+            print(f"✓ migration 026 appliquée en {time.monotonic() - started:.0f} s")
+        else:
+            return
+        await measure("d.search_tsv", "Recherche avec la colonne")
+        same = await conn.fetchval(
+            "SELECT count(*) FROM legal_fr_decisions WHERE search_tsv IS DISTINCT FROM french_decision_tsv(titrage, sommaire)")
+        print(("✓ " if same == 0 else "✗ ") + f"colonne identique au texte recalculé ({same} écart(s))")
+    finally:
+        await conn.close()
+
+
 async def check_pool() -> None:
     """Réservoir de connexions sur la vraie base : lecture seule, aucune donnée modifiée."""
     import time
@@ -387,7 +436,7 @@ async def main() -> None:
             stream.reconfigure(encoding="utf-8")
         except (AttributeError, ValueError):
             pass
-    if len(sys.argv) < 2 or sys.argv[1] not in {"verifier", "importer", "jurisprudence", "tester", "dossiers", "reservoir"}:
+    if len(sys.argv) < 2 or sys.argv[1] not in {"verifier", "importer", "jurisprudence", "tester", "dossiers", "reservoir", "migrer-026"}:
         sys.exit(__doc__)
     if sys.argv[1] in {"importer", "jurisprudence"} and (len(sys.argv) < 3 or not Path(sys.argv[2]).is_file()):
         sys.exit("Indiquez le fichier .jsonl.gz produit par extract_dila_legi.py ou extract_dila_juri.py.")
@@ -403,6 +452,9 @@ async def main() -> None:
         return
     if sys.argv[1] == "dossiers":
         await setup_dossiers()
+        return
+    if sys.argv[1] == "migrer-026":
+        await migrate_026()
         return
     if sys.argv[1] == "reservoir":
         await check_pool()
