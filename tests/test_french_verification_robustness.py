@@ -1,0 +1,68 @@
+"""Vérification des fondements de la qualification : base locale réessayée et journalisée,
+vérifications limitées à quelques-unes à la fois (J-023)."""
+
+import asyncio
+import logging
+
+from baobab.api.routes import legal, legal_fr
+
+
+class _Conn:
+    def __init__(self, rows):
+        self.rows = rows
+
+    async def fetch(self, *args):
+        return self.rows
+
+    async def close(self):
+        pass
+
+
+def test_local_versions_retries_once_and_logs_the_error(monkeypatch, caplog):
+    calls = []
+
+    async def flaky_conn():
+        calls.append(1)
+        if len(calls) == 1:
+            raise ConnectionResetError("coupure")
+        return _Conn([{"num": "1240"}])
+
+    monkeypatch.setattr(legal, "_conn", flaky_conn)
+    with caplog.at_level(logging.WARNING, logger=legal_fr._LOG.name):
+        rows = asyncio.run(legal_fr._local_versions("civil", "1240"))
+    assert rows == [{"num": "1240"}] and len(calls) == 2
+    assert "ConnectionResetError" in caplog.text and "art. 1240" in caplog.text
+
+
+def test_local_versions_gives_up_after_two_failures(monkeypatch, caplog):
+    async def broken_conn():
+        raise OSError("base injoignable")
+
+    monkeypatch.setattr(legal, "_conn", broken_conn)
+    with caplog.at_level(logging.WARNING, logger=legal_fr._LOG.name):
+        assert asyncio.run(legal_fr._local_versions("civil", "1112-1")) == []
+    assert caplog.text.count("base injoignable") == 2
+
+
+def test_verification_runs_at_most_a_few_checks_at_once(monkeypatch):
+    running, peak = [0], [0]
+
+    async def fetch_article(ref, as_of=None):
+        running[0] += 1
+        peak[0] = max(peak[0], running[0])
+        await asyncio.sleep(0.01)
+        running[0] -= 1
+        return [{"ref": f"Code civil, art. {ref['num']}", "url": None, "text": "texte"}]
+
+    async def landmark(number, raise_errors=False):
+        return await fetch_article({"num": number})
+
+    monkeypatch.setattr(legal_fr, "_fetch_article", fetch_article)
+    monkeypatch.setattr(legal_fr, "_landmark_decision", landmark)
+    result = {"qualifications": [{
+        "fondements_proposes": [{"code": "civil", "num": str(1100 + i)} for i in range(10)],
+        "arrets_proposes": ["20-10.001", "20-10.002", "20-10.003", "20-10.004"],
+    }]}
+    checked = asyncio.run(legal_fr.verify_qualification(result, None))
+    assert peak[0] <= legal_fr.VERIFY_CONCURRENCY
+    assert all(f["status"] == "verifie" for f in checked["qualifications"][0]["fondements"])

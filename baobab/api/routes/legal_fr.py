@@ -361,24 +361,28 @@ async def _suggest_french_refs(question: str, api_key: str, model: str) -> dict:
 
 
 async def _local_versions(code: str, num: str) -> list[dict]:
-    """Versions d'un article dans la base locale (fonds LEGI de la DILA) ; [] si absente."""
-    try:
-        from baobab.api.routes.legal import _conn
-        conn = await _conn()
-    except Exception:
-        return []
-    try:
-        rows = await conn.fetch(
-            """SELECT legiarti_id, num, status, valid_from, valid_until, section_path, content, nota, modified_by
-               FROM legal_fr_articles WHERE code_key = $1 AND num = $2
-               ORDER BY valid_from DESC NULLS LAST""",
-            code, num,
-        )
-        return [dict(row) for row in rows]
-    except Exception:  # table pas encore créée : on se rabat sur Légifrance
-        return []
-    finally:
-        await conn.close()
+    """Versions d'un article dans la base locale (fonds LEGI de la DILA) ; [] si absente.
+    Une erreur de la base est réessayée une fois, puis écrite dans le journal avant de se
+    rabattre sur Légifrance (elle était ignorée sans trace : J-023)."""
+    from baobab.api.routes.legal import _conn
+
+    for attempt in (1, 2):
+        try:
+            conn = await _conn()
+            try:
+                rows = await conn.fetch(
+                    """SELECT legiarti_id, num, status, valid_from, valid_until, section_path, content, nota, modified_by
+                       FROM legal_fr_articles WHERE code_key = $1 AND num = $2
+                       ORDER BY valid_from DESC NULLS LAST""",
+                    code, num,
+                )
+                return [dict(row) for row in rows]
+            finally:
+                await conn.close()
+        except Exception as exc:  # table absente, base injoignable… : Légifrance en secours
+            _LOG.warning("Base locale des articles : %s art. %s, essai %d : %s: %s",
+                         code, num, attempt, exc.__class__.__name__, str(exc)[:200])
+    return []
 
 
 _TEXT_IDS: dict[tuple[str, str], tuple[str, str] | None] = {}
@@ -806,6 +810,9 @@ def _ref_label(ref: dict) -> str:
     return f"{nature} n° {ref.get('numero')}" + (f", art. {ref['num']}" if ref.get("num") else "")
 
 
+VERIFY_CONCURRENCY = 4
+
+
 async def verify_qualification(result: dict, as_of: str | None) -> dict:
     """Chaque fondement proposé est cherché sur Légifrance (version applicable aux faits) et
     chaque arrêt de principe sur Judilibre ; ce qui n'y est pas est marqué « à vérifier »."""
@@ -817,9 +824,17 @@ async def verify_qualification(result: dict, as_of: str | None) -> dict:
         numbers.update(q["arrets_proposes"])
     # Au plus 10 articles et 4 arrêts contrôlés (débit de PISTE) ; les suivants restent « non contrôlés ».
     keys, numbers = list(refs)[:10], sorted(numbers)[:4]
+    # Au plus 4 vérifications à la fois : une rafale de 14 demandes simultanées saturait la base
+    # et Légifrance, et des articles présents en base restaient « non contrôlés » (J-023).
+    slots = asyncio.Semaphore(VERIFY_CONCURRENCY)
+
+    async def limited(awaitable):
+        async with slots:
+            return await awaitable
+
     found = await asyncio.gather(
-        *[_fetch_article(refs[k], as_of) for k in keys],
-        *[_landmark_decision(n, raise_errors=True) for n in numbers],
+        *[limited(_fetch_article(refs[k], as_of)) for k in keys],
+        *[limited(_landmark_decision(n, raise_errors=True)) for n in numbers],
         return_exceptions=True,
     )
 
