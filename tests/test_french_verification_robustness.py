@@ -82,3 +82,39 @@ def test_bases_beyond_the_limit_are_marked_out_of_limit_not_unavailable(monkeypa
     assert statuses.count("verifie") == legal_fr.VERIFY_MAX_ARTICLES
     assert statuses[-2:] == ["hors_limite", "hors_limite"]
 
+
+
+def test_recent_decisions_move_up_within_relevant_ones():
+    decisions = [{"id": "a", "date": "1979-05-29"}, {"id": "b", "date": "1997-12-17"},
+                 {"id": "c", "date": "1977-12-14"}, {"id": "d", "date": "2022-04-21"}]
+    # poids : a 1,0 ; b 0,75 × 1,35 = 1,01 ; c 0,5 ; d 0,25 × 2,6 = 0,65
+    assert [d["id"] for d in legal_fr.rerank_recent(decisions)] == ["b", "a", "d", "c"]
+
+
+def test_judilibre_pages_are_cut_from_a_reranked_block_without_duplicates(monkeypatch):
+    from fastapi.testclient import TestClient
+    from baobab.api.main import app
+
+    calls = []
+    years = [1979, 2022, 1997, 2013, 1977, 2004] * 5  # 30 décisions par ordre de pertinence
+
+    async def piste_get(base, path, params):
+        calls.append(params)
+        start = params["page"] * params["page_size"]
+        return {"total": 30, "results": [
+            {"id": f"d{start + i}", "jurisdiction": "cc", "chamber": "soc", "number": f"20-10.{start + i:03d}",
+             "decision_date": f"{years[(start + i) % 30]}-01-0{1 + i % 9}", "solution": "rejet"}
+            for i in range(params["page_size"])]}
+
+    async def allowed(token, service):
+        return {}
+
+    monkeypatch.setattr(legal_fr, "_piste_get", piste_get)
+    monkeypatch.setattr(legal_fr, "require_workspace_service", allowed)
+    client = TestClient(app)
+    pages = [client.post("/api/v1/legal-fr/search", json={"query": "faute", "source": "judilibre",
+                                                            "page": n, "page_size": 10}).json() for n in range(3)]
+    ids = [r["id"] for p in pages for r in p["results"]]
+    assert len(ids) == 30 and len(set(ids)) == 30
+    assert {c["page"] for c in calls} == {0} and {c["page_size"] for c in calls} == {30}
+    assert pages[0]["results"][0]["date"].startswith("2022")

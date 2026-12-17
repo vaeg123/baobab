@@ -1044,10 +1044,15 @@ async def unified_search(req: UnifiedSearchRequest, x_user_token: str | None = H
         if req.location and not _LOCATION_CODE.match(req.location):
             raise HTTPException(422, "Siège de juridiction invalide.")
         by_date = req.sort == "date"
+        # Pertinence : les décisions sont lues par blocs d'environ 30 (pages Judilibre), puis
+        # reclassées dans le bloc en avantageant les plus récentes (J-023) ; la page demandée est
+        # découpée dans le bloc, sans doublon d'une page à l'autre.
+        per_block = 1 if by_date else max(1, RERANK_WINDOW // page_size)
+        block_size, offset = page_size * per_block, (page % per_block) * page_size
         params = {
             "query": query,
-            "page": page,
-            "page_size": page_size,
+            "page": page // per_block,
+            "page_size": block_size,
             "sort": "date" if by_date else "scorepub",
             "order": "desc",
             "jurisdiction": jurisdictions,
@@ -1061,13 +1066,16 @@ async def unified_search(req: UnifiedSearchRequest, x_user_token: str | None = H
         widened = False
         if len(query.split()) > 1 and '"' not in query:
             payload = await _piste_get(JUDILIBRE_BASE, "/search", {**params, "operator": "and"})
-            if not payload.get("results") and page == 0:
+            if not payload.get("results") and params["page"] == 0:
                 payload = await _piste_get(JUDILIBRE_BASE, "/search", params)
                 widened = bool(payload.get("results"))
         else:
             payload = await _piste_get(JUDILIBRE_BASE, "/search", params)
         names = _location_names(_JURISDICTIONS_CACHE["data"])
         results = [d for d in (decision_source(item, names) for item in payload.get("results") or []) if d]
+        if not by_date:
+            results = rerank_recent(results)
+        results = results[offset:offset + page_size]
         for result in results:
             result.update(kind="decision", title=result["ref"])
         return {"source": "judilibre", "jurisdiction": jurisdictions, "widened": widened,
@@ -1079,17 +1087,48 @@ async def unified_search(req: UnifiedSearchRequest, x_user_token: str | None = H
     # Tous les mots d'abord (précis) ; à défaut, l'un des mots.
     # Expression exacte d'abord, puis tous les mots, puis l'un des mots.
     criteria = ("EXACTE", "TOUS_LES_MOTS_DANS_UN_CHAMP", "UN_DES_MOTS") if " " in query else ("TOUS_LES_MOTS_DANS_UN_CHAMP",)
+    results: list[dict] = []
+    first_payload: dict = {}
     for criterion in criteria:
         payload = await _piste_post(
             LEGIFRANCE_BASE, "/search",
             legifrance_search_body(query, scope, page, page_size, criterion, as_of_ms),
         )
-        if payload.get("results"):
+        found = legifrance_results(payload)
+        if not found:
+            if results:  # complément sans résultat : l'expression exacte suffit
+                break
+            continue
+        if results:
+            # Complément d'une expression exacte trop rare : tous les mots, sans doublon (J-023).
+            seen = {r.get("id") or r.get("ref") for r in results}
+            results += [r for r in found if (r.get("id") or r.get("ref")) not in seen][:page_size - len(results)]
             break
-    results = legifrance_results(payload)
+        results, first_payload = found, payload
+        # Expression exacte donnant moins d'une page (« garantie des vices cachés » : 5 articles,
+        # sans le Code civil) : compléter, en première page, avec les articles contenant tous les mots.
+        if not (criterion == "EXACTE" and page == 0 and len(found) < page_size):
+            break
     # Pour les codes, Légifrance compte les codes trouvés et non les articles.
-    total = None if LEGIFRANCE_SCOPES[scope]["fond"] == "CODE_DATE" else payload.get("totalResultNumber")
+    total = None if LEGIFRANCE_SCOPES[scope]["fond"] == "CODE_DATE" else first_payload.get("totalResultNumber")
     return {"source": "legifrance", "scope": scope, "total": total, "page": page, "results": results}
+
+
+RERANK_WINDOW = 30
+
+
+def rerank_recent(decisions: list[dict]) -> list[dict]:
+    """Ordre de pertinence de Judilibre corrigé en faveur des décisions récentes : rang inversé
+    × (1 + 5 % par année après 1990), comme l'index local des arrêts. Les décisions anciennes
+    restent dans la liste, plus bas."""
+    count = len(decisions)
+
+    def weight(item):
+        position, decision = item
+        year = int((decision.get("date") or "0")[:4] or 0)
+        return (count - position) / count * (1 + max(0, year - 1990) / 20)
+
+    return [d for _, d in sorted(enumerate(decisions), key=weight, reverse=True)]
 
 
 async def _citing_decisions(code: str, num: str) -> tuple[list[dict], int | None]:
