@@ -3819,7 +3819,7 @@
         <div class="page-title">Espace & Abonnement</div>
         <div class="page-sub" id="espace-sub">Gérez votre espace BAOBAB et activez un abonnement payant.</div>
 
-        <div class="plan-grid">
+        <div class="plan-grid" id="account-plan-grid">
           <div class="plan-card" id="account-plan-free">
             <div class="plan-name">Gratuit</div>
             <div class="plan-price" id="account-price-free">0 <span style="font-size:14px;font-weight:400;color:var(--sub)">FCFA/mois</span></div>
@@ -6941,6 +6941,10 @@ function renderSubscriptionTab() {
   if (!ws) return;
 
   const unlimited = ws.subscription_status === 'unlimited_grant';
+  const provided = workspaceProvidedBy(ws);
+  // Espace offert ou ouvert sans paiement (console, AvocAssist) : pas de grille de prix.
+  const grid = document.getElementById('account-plan-grid');
+  if (grid) grid.style.display = (unlimited || provided) ? 'none' : '';
   ['free', 'basic', 'premium'].forEach(plan => {
     const price = localizedPlanPrice(plan, ws.territory);
     const priceEl = document.getElementById(`account-price-${plan}`);
@@ -6960,24 +6964,32 @@ function renderSubscriptionTab() {
   const currency = localizedPlanPrice('premium', ws.territory).currency;
   const pricing = `Tarifs pour ${countryName(ws.territory)}, en ${currencyLongName(currency)}.`;
   if (sub) sub.textContent = unlimited
-    ? `Votre accès illimité est offert par BAOBAB : aucun paiement n’est nécessaire. ${pricing}`
-    : `Gérez votre espace BAOBAB et votre abonnement. ${pricing}`;
+    ? 'Votre accès illimité est offert par BAOBAB : aucun paiement n’est nécessaire.'
+    : provided
+      ? `Votre accès est ouvert ${provided === 'avocassist' ? 'via AvocAssist' : 'par BAOBAB'} : aucun paiement n’est nécessaire.`
+      : `Gérez votre espace BAOBAB et votre abonnement. ${pricing}`;
 
   const mobileMoneyCard = document.getElementById('mobile-money-card');
   if (mobileMoneyCard) {
     const mobileMoneyAvailable = ['XOF', 'XAF'].includes(ws.billing_currency);
-    mobileMoneyCard.style.display = (!unlimited && mobileMoneyAvailable) ? '' : 'none';
+    mobileMoneyCard.style.display = (!unlimited && !provided && mobileMoneyAvailable) ? '' : 'none';
   }
   renderWorkspaceBox(ws);
+}
+
+// Espace ouvert sans paiement (console superadmin ou AvocAssist) : renvoie 'avocassist' ou
+// 'superadmin', sinon null. Même règle que le bandeau : pas de tarif affiché pour ces espaces.
+function workspaceProvidedBy(ws) {
+  const unlimited = ws.subscription_status === 'unlimited_grant';
+  const paid = !!JSON.parse(sessionStorage.getItem('baobab_last_payment') || 'null');
+  return (!unlimited && !paid && ws.provisioned_by && ws.provisioned_by !== 'self_service') ? ws.provisioned_by : null;
 }
 
 function renderWorkspaceBox(ws) {
   const plan = (ws.plan_details || {});
   const unlimited = ws.subscription_status === 'unlimited_grant';
   const price = localizedPlanPrice(ws.plan, ws.territory);
-  // Même règle que le bandeau : pas de tarif pour un espace ouvert sans paiement (console ou AvocAssist).
-  const paid = !!JSON.parse(sessionStorage.getItem('baobab_last_payment') || 'null');
-  const provided = !unlimited && !paid && ws.provisioned_by && ws.provisioned_by !== 'self_service';
+  const provided = workspaceProvidedBy(ws);
   document.getElementById('workspace-results').innerHTML = `
     <div class="info-grid">
       <div class="info-item">Nom de la structure<strong>${escHtml(ws.organization_name)}</strong></div>
