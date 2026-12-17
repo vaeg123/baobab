@@ -152,7 +152,8 @@ _FICHE_FIELDS = [
 ]
 _SKIP = {"type", "titre", "domaine", "vigilance", "trajectoire", "schema", "reference"}
 _ETATS = {"expire": "expiré", "proche": "échéance proche", "en_cours": "en cours", "a_calculer": "à calculer"}
-_STATUTS = {"verifie": "vérifié", "introuvable": "introuvable : à vérifier", "non_controle": "non contrôlé : à vérifier"}
+_STATUTS = {"verifie": "vérifié", "introuvable": "introuvable : à vérifier", "non_controle": "non contrôlé : à vérifier",
+            "hors_limite": "non vérifié (limite atteinte) : à vérifier"}
 _ITEM_TITLE = ("titre", "ref", "label", "objet", "condition", "question", "fait", "numero")
 
 

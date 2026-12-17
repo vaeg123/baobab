@@ -66,3 +66,19 @@ def test_verification_runs_at_most_a_few_checks_at_once(monkeypatch):
     checked = asyncio.run(legal_fr.verify_qualification(result, None))
     assert peak[0] <= legal_fr.VERIFY_CONCURRENCY
     assert all(f["status"] == "verifie" for f in checked["qualifications"][0]["fondements"])
+
+
+def test_bases_beyond_the_limit_are_marked_out_of_limit_not_unavailable(monkeypatch):
+    async def fetch_article(ref, as_of=None):
+        return [{"ref": f"Code civil, art. {ref['num']}", "url": None, "text": "texte"}]
+
+    monkeypatch.setattr(legal_fr, "_fetch_article", fetch_article)
+    total = legal_fr.VERIFY_MAX_ARTICLES + 2
+    result = {"qualifications": [{
+        "fondements_proposes": [{"code": "civil", "num": str(1100 + i)} for i in range(total)],
+        "arrets_proposes": [],
+    }]}
+    statuses = [f["status"] for f in asyncio.run(legal_fr.verify_qualification(result, None))["qualifications"][0]["fondements"]]
+    assert statuses.count("verifie") == legal_fr.VERIFY_MAX_ARTICLES
+    assert statuses[-2:] == ["hors_limite", "hors_limite"]
+

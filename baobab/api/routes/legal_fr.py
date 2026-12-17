@@ -811,6 +811,8 @@ def _ref_label(ref: dict) -> str:
 
 
 VERIFY_CONCURRENCY = 4
+VERIFY_MAX_ARTICLES = 20
+VERIFY_MAX_DECISIONS = 6
 
 
 async def verify_qualification(result: dict, as_of: str | None) -> dict:
@@ -822,8 +824,10 @@ async def verify_qualification(result: dict, as_of: str | None) -> dict:
         for ref in q["fondements_proposes"]:
             refs.setdefault(_ref_key(ref), ref)
         numbers.update(q["arrets_proposes"])
-    # Au plus 10 articles et 4 arrêts contrôlés (débit de PISTE) ; les suivants restent « non contrôlés ».
-    keys, numbers = list(refs)[:10], sorted(numbers)[:4]
+    # Au plus 20 articles et 6 arrêts contrôlés ; au-delà, statut « hors_limite » (non vérifié).
+    # La limite de 10 laissait des fondements courants « non contrôlés » (J-023) ; le débit de
+    # PISTE est protégé par les 4 vérifications simultanées ci-dessous.
+    keys, numbers = list(refs)[:VERIFY_MAX_ARTICLES], sorted(numbers)[:VERIFY_MAX_DECISIONS]
     # Au plus 4 vérifications à la fois : une rafale de 14 demandes simultanées saturait la base
     # et Légifrance, et des articles présents en base restaient « non contrôlés » (J-023).
     slots = asyncio.Semaphore(VERIFY_CONCURRENCY)
@@ -847,7 +851,9 @@ async def verify_qualification(result: dict, as_of: str | None) -> dict:
     articles = {k: outcome(r) for k, r in zip(keys, found[:len(keys)])}
     decisions = {n: outcome(r) for n, r in zip(numbers, found[len(keys):])}
 
-    def status(source):
+    def status(source, checked=True):
+        if not checked:
+            return "hors_limite"
         return "verifie" if source else "introuvable" if source is False else "non_controle"
     for q in result["qualifications"]:
         q["fondements"] = []
@@ -856,7 +862,7 @@ async def verify_qualification(result: dict, as_of: str | None) -> dict:
             q["fondements"].append({
                 "label": source["ref"] if source else _ref_label(ref),
                 "verified": bool(source),
-                "status": status(source),
+                "status": status(source, _ref_key(ref) in articles),
                 "url": source.get("url") if source else None,
                 "extrait": (source.get("text") or "")[:400] if source else None,
                 "code": ref.get("code"), "num": ref.get("num"),
@@ -867,7 +873,7 @@ async def verify_qualification(result: dict, as_of: str | None) -> dict:
             q["arrets"].append({
                 "label": source["ref"] if source else f"Cass., pourvoi n° {number}",
                 "verified": bool(source),
-                "status": status(source),
+                "status": status(source, number in decisions),
                 "id": source.get("id") if source else None,
                 "solution": source.get("solution") if source else None,
             })
